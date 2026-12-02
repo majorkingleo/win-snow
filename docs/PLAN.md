@@ -123,7 +123,9 @@ win-snow/
   scripts/
     build-snow.sh            cross-compile wsnow.exe
     build-settings.sh        cross-compile wsnow-settings.exe (later)
-    gen-version.sh
+    gen-version.sh           VERSION.txt -> version.h
+    make-icon.py             flake XPM -> resources/icons/winsnow.ico
+    release.sh               build, stage and zip a release
     test-engine-linux.sh     native engine unit test (fast iteration)
     wine-smoke.sh            run under Wine and screenshot
   build-native/              native test build output (gitignored)
@@ -144,7 +146,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0-6 done.** Start with Phase 7 step 7.1.
+Progress: **All phases 0-7 done.** The remaining work is on real Windows.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -803,20 +805,59 @@ the broadcast reload is applied live.
 
 ## Phase 7 — Packaging and polish
 
-### Step 7.1 — Icons and metadata
+### ~~Step 7.1 — Icons and metadata~~ DONE
 - Add `resources/icons/*.ico` and `resources.rc` for both exes (`windres`).
 - Generate `version.h` with `scripts/gen-version.sh`.
 
-### Step 7.2 — Release script
+**Done.** Files: `VERSION.txt`, `scripts/gen-version.sh`,
+`scripts/make-icon.py`, `resources/icons/winsnow.ico`,
+`resources/winsnow.rc`, `resources/winsnow-settings.rc`.
+
+- `VERSION.txt` holds `0.1.0`; `gen-version.sh` turns it into `version.h` with
+  numeric and string forms plus the short git commit, and both `.rc` files
+  include it.
+- `make-icon.py` renders the flake3 pattern with the same "one circle per set
+  pixel" rule the sprite renderer uses (a slightly wider 1.5 so the arms join at
+  16 px) and writes a 16/24/32/48/64/128/256 `.ico`. It needs Pillow and only
+  runs when the icon has to be regenerated; the `.ico` is committed.
+- Both executables embed the icon and a `VERSIONINFO` block, so Explorer shows
+  name, description and version.
+
+### ~~Step 7.2 — Release script~~ DONE
 - `scripts/release.sh`: build both exes, strip, stage into
   `dist/winsnow-<version>-win64/`, zip with `README.md`, `LICENSE`, `NOTICE.md`,
   `VERSION.txt`, and required DLLs.
 - Verify: unzip on Windows (or Wine) and run.
 
-### Step 7.3 — NOTICE and license review
+**Done.** `scripts/release.sh [--skip-build] [--skip-test]`.
+
+- Both build scripts run, then the native tests, then the directory is staged
+  and zipped with a `sha256` next to it. `zip` is optional: the script falls
+  back to Python's `zipfile` when the tool is missing.
+- The staged directory also gets `README-win64.txt` with the command line and
+  the config location, because `README.md` is the developer document.
+- It warns when the working tree is dirty, so a release is not accidentally cut
+  from uncommitted code.
+
+Verify:
+
+```
+FOX_ROOT=... scripts/release.sh --skip-build --skip-test
+  -> dist/winsnow-0.1.0-win64/ (2 exes, 4 DLLs, docs) and
+     dist/winsnow-0.1.0-win64.zip (3540428 bytes) + .sha256
+cd dist/winsnow-0.1.0-win64 && wine ./wsnow.exe --quit-after-ms 700
+  -> runs from the staged directory, so the package is complete
+```
+
+### ~~Step 7.3 — NOTICE and license review~~ DONE
 - Confirm every copied pixmap is attributed and GPL-compatible.
 - Verify: `grep -L copyright resources/pixmaps/*.xpm` is empty (or headers
   are restored).
+
+**Done.** All 86 pixmaps still carry the xsnow copyright header
+(`grep -l copyright resources/pixmaps/* | wc -l` = 86). `NOTICE.md` lists the
+xsnow pixmaps, the copied serial2channel config/logger, cpputils, FOX 2
+(shipped as a replaceable DLL, as the LGPL requires) and the generated icon.
 
 ---
 

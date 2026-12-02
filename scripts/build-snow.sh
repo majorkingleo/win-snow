@@ -108,18 +108,23 @@ done
 # The flake XPM files are compiled into the executable as custom resources, so
 # wsnow.exe does not depend on its working directory or on side files. The list
 # is generated, so adding a flake file is enough to ship it.
-RESOURCE_RC="$OUT/winsnow-res.rc"
+RESOURCE_FLAKES="$OUT/flakes.rc"
 RESOURCE_O="$OUT/winsnow-res.o"
 
 echo "== resources"
-: > "$RESOURCE_RC"
+VERSION=$("$ROOT/scripts/gen-version.sh" "$OUT")
+echo "-- version $VERSION" >&2
+
+: > "$RESOURCE_FLAKES"
 flake=0
 while [ -f "$ROOT/resources/pixmaps/flake$flake.xpm" ]; do
-  printf 'FLAKE%d XPM "%s"\n' "$flake" "$ROOT/resources/pixmaps/flake$flake.xpm" >> "$RESOURCE_RC"
+  printf 'FLAKE%d XPM "%s"\n' "$flake" "$ROOT/resources/pixmaps/flake$flake.xpm" >> "$RESOURCE_FLAKES"
   flake=$((flake + 1))
 done
 echo "-- $flake flake patterns" >&2
-"$WINDRES" -i "$RESOURCE_RC" -o "$RESOURCE_O"
+
+"$WINDRES" -i "$ROOT/resources/winsnow.rc" -o "$RESOURCE_O" \
+  -I "$OUT" -I "$ROOT/resources" -I "$ROOT/resources/icons"
 OBJECTS+=("$RESOURCE_O")
 
 echo "== link wsnow.exe"

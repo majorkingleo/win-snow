@@ -28,6 +28,7 @@ OBJ="$OUT/settings-obj"
 
 CXX=${CXX:-x86_64-w64-mingw32-g++}
 STRIP=${STRIP:-x86_64-w64-mingw32-strip}
+WINDRES=${WINDRES:-x86_64-w64-mingw32-windres}
 
 for required in "$FOX_LIB" "$FOX_INC/fx.h" "$FOX_GEN_INC/fxver.h"; do
   if [ ! -e "$required" ]; then
@@ -108,9 +109,17 @@ for source in "${CPPUTILS_SOURCES[@]}" "${PROJECT_SOURCES[@]}"; do
   fi
 done
 
+RESOURCE_O="$OUT/winsnow-settings-res.o"
+
+echo "== resources"
+VERSION=$("$ROOT/scripts/gen-version.sh" "$OUT")
+echo "-- version $VERSION" >&2
+"$WINDRES" -i "$ROOT/resources/winsnow-settings.rc" -o "$RESOURCE_O" \
+  -I "$OUT" -I "$ROOT/resources" -I "$ROOT/resources/icons"
+
 echo "== link wsnow-settings.exe"
 "$CXX" "${CXXFLAGS[@]}" -mwindows -o "$OUT/wsnow-settings.exe" \
-  "${OBJECTS[@]}" "${RUNTIME[@]}" "$FOX_LIB" "${FOX_PLATFORM_LIBS[@]}" -lole32 -luuid
+  "${OBJECTS[@]}" "$RESOURCE_O" "${RUNTIME[@]}" "$FOX_LIB" "${FOX_PLATFORM_LIBS[@]}" -lole32 -luuid
 
 echo "== runtime files"
 cp -f "$FOX_BUILD/bin/libFOX-2.0.dll" \
