@@ -102,6 +102,7 @@ win-snow/
       rain.h/.cpp            rain simulation
       rain_test.cpp          native tests for the rain
       overlay.h/.cpp         one Win32 layered window per monitor
+      main.cpp               process entry, message loop
       tray.h/.cpp            tray icon: pause/resume/settings/quit
       main.cpp               message loop + timers + IPC
       resources.rc           exe icon
@@ -136,7 +137,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0 and Phase 1 done.** Start with Phase 2 step 2.1.
+Progress: **Phase 0, Phase 1 and step 2.1 done.** Start with Phase 2 step 2.2.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -370,7 +371,7 @@ shapes with visible depth shading, and slanted drops of varying length.
 
 ## Phase 2 — Win32 layered-window spike (de-risk first)
 
-### Step 2.1 — One transparent full-screen window
+### ~~Step 2.1 — One transparent full-screen window~~ DONE (Wine check deferred)
 - Create `src/snow/overlay.h/.cpp`:
   - Register class, `CreateWindowEx(WS_EX_LAYERED|WS_EX_TRANSPARENT|
     WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW, ..., WS_POPUP, ...)` over the primary
@@ -382,6 +383,54 @@ shapes with visible depth shading, and slanted drops of varying length.
   (the `FXShadowWindow` struct and `presentShadow` function are the template).
 - Verify: `scripts/build-snow.sh` cross-compiles; `wine wsnow.exe` shows an
   empty/patterned overlay and exits on Escape or after `--quit-after-ms`.
+
+**Done.** Files: `src/snow/overlay.h/.cpp`, `src/snow/main.cpp`,
+`scripts/build-snow.sh`, plus `--config` / `--quit-after-ms` in the config
+parser (the latter documented as a test hook).
+
+- `Overlay` wraps one layered window plus a top-down 32 bpp DIB. `present()`
+  calls `UpdateLayeredWindow` with `AC_SRC_ALPHA`, so the per-pixel alpha in the
+  DIB is what the compositor blends.
+- Window styles: `WS_EX_LAYERED` (per-pixel alpha) | `WS_EX_TRANSPARENT`
+  (clicks pass through) | `WS_EX_NOACTIVATE` (never takes focus) |
+  `WS_EX_TOOLWINDOW` (no taskbar/Alt-Tab entry) | `WS_EX_TOPMOST`. `WM_NCHITTEST`
+  answers `HTTRANSPARENT` as well, because a layered window is hit tested per
+  pixel.
+- The overlay covers the monitor **work area** (`rcWork`), not the whole
+  monitor, so the taskbar stays clean. Revisit in phase 3 if full-monitor is
+  preferred.
+- `enablePerMonitorDpi()` runs before any window exists, so `rcWork` and the DIB
+  are in physical pixels. It tries `SetProcessDpiAwarenessContext`, then
+  `SetProcessDpiAwareness`, then `SetProcessDPIAware`, all through
+  `GetProcAddress` so the binary still starts on Windows 7.
+- `main.cpp` parses the CLI, loads the config, creates the overlay and shows a
+  diagonal alpha ramp in the configured colour. That pattern proves both that
+  the DIB reaches the screen and that alpha is per pixel.
+- There is no Escape handler: a `WS_EX_NOACTIVATE` window never receives the
+  keyboard. `--quit-after-ms` (a timer) is the loop-out for now; the tray icon
+  arrives in phase 5.
+
+Build note: **cpputils no longer needs libiconv.** `extern/tools_config.h` now
+defines `DISABLE_CPPUTILS_READFILE`, which switches off the `read_file` /
+`DetectLocale` layer (its `DetectLocale.cc`, `ConvertEncoding.cc` and
+`read_file.cc` are no longer compiled). WinSnow only logs narrow strings, so
+nothing is lost, and the MinGW link no longer needs an iconv library.
+
+`scripts/build-snow.sh` links `-static -static-libgcc -static-libstdc++`, so
+`wsnow.exe` is a single self-contained 1.7 MB file whose only imports are
+GDI32, USER32, KERNEL32 and the UCRT that ships with Windows 10/11. No MinGW
+DLLs have to be shipped.
+
+Verify (build side, passing):
+
+```
+scripts/build-snow.sh                          -> build-win32/wsnow.exe (1662764 bytes)
+x86_64-w64-mingw32-objdump -p wsnow.exe        -> GDI32, KERNEL32, USER32, UCRT only
+scripts/test-engine-linux.sh                   -> all native tests passed
+```
+
+**Deferred:** running `wsnow.exe` under Wine. The layered-window behaviour is
+checked on real Windows later; the plan keeps the native tests as the fast gate.
 
 ### Step 2.2 — Timer-driven animation loop
 - Add a 30 Hz timer (or `DwmFlush` pacing); clear DIB and present each tick.

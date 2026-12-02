@@ -56,6 +56,12 @@ struct ConfigOverrides
     std::optional<std::uint32_t>            color;
     std::optional<std::vector<std::string>> ignore_monitors;
 
+    /// Set by `--config FILE`; the caller decides what to do with it.
+    std::optional<std::string>              config_path;
+
+    /// Test hook: quit after this many milliseconds. Used by the smoke test.
+    std::optional<int>                      quit_after_ms;
+
     bool empty() const;
 };
 

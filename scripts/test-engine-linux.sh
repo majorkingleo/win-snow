@@ -46,9 +46,6 @@ CPPUTILS_SOURCES=(
   "$CPPUTILS/io/CpputilsDebug.cc"
   "$CPPUTILS/io/OutDebug.cc"
   "$CPPUTILS/io/ColoredOutput.cc"
-  "$CPPUTILS/io/DetectLocale.cc"
-  "$CPPUTILS/io/ConvertEncoding.cc"
-  "$CPPUTILS/io/read_file.cc"
 )
 
 PROJECT_SOURCES=(

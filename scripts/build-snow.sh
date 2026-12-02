@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+#
+# Cross-compile wsnow.exe with MinGW-w64.
+#
+# The snow engine is a single executable: Win32 layered windows plus GDI+ for
+# the sprite pre-render. No FOX, no runtime DLLs beyond the MinGW C++ runtime.
+#
+# Set WSNOW_CONSOLE=1 to build a console binary for debugging (it prints its
+# log to stderr instead of only to the debugger).
+#
+set -euo pipefail
+
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+CPPUTILS="$ROOT/extern/cpputils"
+OUT="$ROOT/build-win32"
+OBJ="$OUT/obj"
+
+CXX=${CXX:-x86_64-w64-mingw32-g++}
+STRIP=${STRIP:-x86_64-w64-mingw32-strip}
+
+if [ ! -d "$CPPUTILS/cpputilsshared" ]; then
+  echo "missing $CPPUTILS/cpputilsshared" >&2
+  echo "run: git submodule update --init --recursive" >&2
+  exit 1
+fi
+
+INCLUDES=(
+  -I "$ROOT/src"
+  -I "$ROOT/src/common"
+  -I "$ROOT/src/common/config"
+  -I "$ROOT/src/common/log"
+  -I "$CPPUTILS/cpputilsshared"
+  -I "$CPPUTILS/cpputilsshared/cpputilsformat"
+  -I "$CPPUTILS/io"
+  -I "$CPPUTILS/thread"
+)
+
+CXXFLAGS=(-std=c++20 -O2 -D WIN32 -D NOMINMAX -D WIN32_LEAN_AND_MEAN
+          -Wno-deprecated-declarations "${INCLUDES[@]}")
+
+CPPUTILS_SOURCES=(
+  "$CPPUTILS/cpputilsshared/leoini.cc"
+  "$CPPUTILS/cpputilsshared/string_utils.cc"
+  "$CPPUTILS/cpputilsshared/utf8_util.cc"
+  "$CPPUTILS/cpputilsshared/xml.cc"
+  "$CPPUTILS/cpputilsshared/stderr_exception.cc"
+  "$CPPUTILS/cpputilsshared/cpputilsformat/cformat.cc"
+  "$CPPUTILS/cpputilsshared/cpputilsformat/format1.cc"
+  "$CPPUTILS/cpputilsshared/cpputilsformat/format2.cc"
+  "$CPPUTILS/io/CpputilsDebug.cc"
+  "$CPPUTILS/io/OutDebug.cc"
+  "$CPPUTILS/io/ColoredOutput.cc"
+)
+
+PROJECT_SOURCES=(
+  "$ROOT/src/common/config.cpp"
+  "$ROOT/src/common/config/Configfile2.cc"
+  "$ROOT/src/common/config/ConfigWinSnow.cc"
+  "$ROOT/src/common/config/ConfigGlobal.cc"
+  "$ROOT/src/snow/flake.cpp"
+  "$ROOT/src/snow/engine.cpp"
+  "$ROOT/src/snow/renderer.cpp"
+  "$ROOT/src/snow/rain.cpp"
+  "$ROOT/src/snow/overlay.cpp"
+  "$ROOT/src/snow/main.cpp"
+)
+
+# gdiplus: anti-aliased sprite pre-render (phase 4)
+# msimg32: AlphaBlend, still used by some GDI paths
+# shell32/comctl32: tray icon and file paths (phase 5)
+LIBS=(-lgdi32 -lgdiplus -lmsimg32 -lshell32 -luser32 -lcomctl32 -lole32)
+
+# No FOX DLL here, so the C++ runtime can be linked in: wsnow.exe is a single
+# self-contained file with no MinGW DLLs next to it.
+RUNTIME=(-static -static-libgcc -static-libstdc++)
+
+SUBSYSTEM=(-mwindows)
+if [ "${WSNOW_CONSOLE:-0}" = "1" ]; then
+  SUBSYSTEM=(-mconsole)
+fi
+
+object_of() {
+  echo "$OBJ/$(echo "${1#${ROOT}/}" | tr '/' '_' | sed -E 's/\.(cc|cpp|c)$/.o/')"
+}
+
+mkdir -p "$OBJ"
+
+OBJECTS=()
+for source in "${CPPUTILS_SOURCES[@]}" "${PROJECT_SOURCES[@]}"; do
+  object=$(object_of "$source")
+  OBJECTS+=("$object")
+
+  if [ ! -f "$object" ] || [ "$source" -nt "$object" ]; then
+    echo "== compile ${source#${ROOT}/}"
+    "$CXX" "${CXXFLAGS[@]}" -c "$source" -o "$object"
+  fi
+done
+
+echo "== link wsnow.exe"
+"$CXX" "${CXXFLAGS[@]}" "${SUBSYSTEM[@]}" -o "$OUT/wsnow.exe" "${OBJECTS[@]}" "${RUNTIME[@]}" "${LIBS[@]}"
+
+if [ "${WSNOW_STRIP:-1}" = "1" ]; then
+  "$STRIP" --strip-unneeded "$OUT/wsnow.exe" || true
+fi
+
+echo "== done"
+ls -l "$OUT/wsnow.exe"

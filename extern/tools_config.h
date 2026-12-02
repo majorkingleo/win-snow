@@ -13,6 +13,12 @@
 #ifndef TOOLS_CONFIG_H
 #define TOOLS_CONFIG_H
 
+// cpputils converts debug messages through ReadFile/ConvertEncoding, which need
+// libiconv. WinSnow only logs narrow strings, so the read_file layer (and with
+// it DetectLocale) is switched off: OutDebug and CpputilsDebug guard their use
+// of it with the same macro.
+#define DISABLE_CPPUTILS_READFILE
+
 // #define TOOLS_USE_THREADS
 // #define TOOLS_USE_MYSQL
 // #define TOOLS_USE_ODBC

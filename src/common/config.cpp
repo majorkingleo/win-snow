@@ -302,6 +302,7 @@ void printUsage( const char * program )
         << "  --color RRGGBB          particle color, six hex digits\n"
         << "  --ignore A,B            monitor names to skip, comma separated\n"
         << "  --config FILE           use FILE instead of the default config\n"
+        << "  --quit-after-ms N       quit after N milliseconds (test hook)\n"
         << "  -h, --help              show this page\n";
 }
 
@@ -358,14 +359,15 @@ bool parseArgs( int argc, char ** argv, ConfigOverrides & overrides )
                 std::cerr << "error: --config needs a file name" << std::endl;
                 return false;
             }
-            // Handled by the caller, which owns the config path.
-            ++i;
+
+            overrides.config_path = argv[++i];
             continue;
         }
 
         const bool known = option == "--type"    || option == "--particles" ||
                            option == "--speed"   || option == "--scale"     ||
-                           option == "--color"   || option == "--ignore";
+                           option == "--color"   || option == "--ignore"    ||
+                           option == "--quit-after-ms";
 
         if( !known ) {
             std::cerr << "error: unknown option '" << option << "'" << std::endl;
@@ -436,6 +438,18 @@ bool parseArgs( int argc, char ** argv, ConfigOverrides & overrides )
             }
 
             overrides.color = color;
+            continue;
+        }
+
+        if( option == "--quit-after-ms" ) {
+            int milliseconds = 0;
+
+            if( !parsePositiveInt( value, milliseconds ) ) {
+                std::cerr << "error: --quit-after-ms needs a number greater than zero" << std::endl;
+                return false;
+            }
+
+            overrides.quit_after_ms = milliseconds;
             continue;
         }
 
