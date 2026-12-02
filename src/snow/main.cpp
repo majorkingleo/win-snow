@@ -126,6 +126,7 @@ int main( int argc, char ** argv )
     // and the DIB would be in scaled units.
     wsn::enablePerMonitorDpi();
 
+
     const HINSTANCE instance = GetModuleHandleW( nullptr );
 
     if( overrides.dump_sprites ) {
@@ -133,6 +134,7 @@ int main( int argc, char ** argv )
     }
 
     wsn::SnowApp app;
+
     std::string error;
 
     if( !app.start( instance, config, configPath, overrides, &error ) ) {

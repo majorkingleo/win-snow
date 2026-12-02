@@ -24,6 +24,7 @@
 #include "flake.h"
 #include "overlay.h"
 #include "rain.h"
+#include "tray.h"
 
 #include <windows.h>
 
@@ -84,6 +85,21 @@ public:
     void setPaused( bool paused );
     bool paused() const;
 
+    /// Toggles pause and updates the tray tooltip.
+    void togglePause();
+
+    /// Shows the tray menu at the current cursor position.
+    void showTrayMenu();
+
+    /// Handles one of the tray menu commands.
+    void onTrayCommand( unsigned command );
+
+    /// Starts the settings application; step 5.2 fills this in.
+    void requestSettings();
+
+    /// Puts the tray icon back after Explorer restarted.
+    void refreshTrayIcon();
+
     const Config & config() const { return m_config; }
 
     /// Hidden top level window that receives broadcast messages and can be
@@ -103,6 +119,7 @@ public:
 
 private:
     bool createControlWindow( std::string * error );
+    void createTray();
     void createLayers();
     void destroyLayers();
 
@@ -117,6 +134,9 @@ private:
     std::vector<std::unique_ptr<MonitorLayer>> m_layers;
     std::unique_ptr<Animator>                  m_animator;
     HWND                                       m_control{nullptr};
+    TrayIcon                                   m_tray;
+    HICON                                      m_trayIcon{nullptr};
+    HMENU                                      m_trayMenu{nullptr};
     bool                                       m_started{false};
 };
 
@@ -127,5 +147,17 @@ UINT reloadConfigMessage();
 /// Window title of the hidden control window, i.e. what `FindWindowW` uses to
 /// locate a running instance.
 const wchar_t * controlWindowTitle();
+
+/// Tray menu command ids.
+enum TrayCommand : unsigned
+{
+    TRAY_PAUSE    = 1001,
+    TRAY_RELOAD   = 1002,
+    TRAY_SETTINGS = 1003,
+    TRAY_QUIT     = 1004
+};
+
+/// Window message the tray icon callback arrives with.
+constexpr UINT WM_WINSNOW_TRAY = WM_APP + 1;
 
 } // namespace wsn

@@ -109,7 +109,7 @@ win-snow/
       logging.h/.cpp         stderr + OutputDebugString log
       sprite_gdiplus.h/.cpp  GDI+ anti-aliased sprite pre-render
       main.cpp               process entry, message loop
-      tray.h/.cpp            tray icon: pause/resume/settings/quit
+      tray.h/.cpp            tray icon and context menu, icon from a sprite
       main.cpp               message loop + timers + IPC
       resources.rc           exe icon
     settings/                -> wsnow-settings.exe (FOX 2, later)
@@ -143,7 +143,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0-4 done.** Start with Phase 5 step 5.1.
+Progress: **Phase 0-4 and step 5.1 done.** Start with step 5.2.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -670,12 +670,38 @@ DWM emulation; a real desktop should reach the monitor refresh rate.
 
 ## Phase 5 — Tray icon + controls (`wsnow.exe` v2)
 
-### Step 5.1 — Tray icon
+### ~~Step 5.1 — Tray icon~~ DONE
 - Create `src/snow/tray.h/.cpp`: icon, context menu
   (Pause/Resume, Settings…, Quit).
 - Quit posts `WM_QUIT`; Pause stops the timer/renders but keeps tray alive.
 - Verify: Wine shows tray icon; menu works (use the grazraetsel wine-smoke
   pattern).
+
+**Done.** Files: `src/snow/tray.h/.cpp`; `SnowApp` owns the tray icon, its menu
+and the command handling.
+
+- **The icon is rendered at runtime** from the largest flake pattern at scale 4
+  (`createIconFromSprite`), so no `.ico` file has to ship and the tray always
+  matches the colour in the config. The colour bitmap is a bottom-up 32 bpp DIB
+  with the premultiplied sprite centred, plus an all-zero 1 bpp mask;
+  `CreateIconIndirect` combines them.
+- Menu: Pause/Resume, Reload configuration, Settings..., separator, Quit.
+  `TRAY_PAUSE` toggles `setPaused()` and rewrites its own label through
+  `ModifyMenuW`; the tooltip becomes "WinSnow (paused)".
+- Right click and `WM_CONTEXTMENU` open the menu after `SetForegroundWindow`,
+  followed by the documented `PostMessage(WM_NULL)` workaround so the menu
+  closes when the user clicks elsewhere. Double click toggles pause.
+- `TaskbarCreated` is handled: after Explorer restarts the icon is added back.
+- The menu is created once with `CreatePopupMenu` and destroyed in `stop()`.
+
+Verify:
+
+```
+wine wsnow.exe --quit-after-ms 700   -> tray icon created (icon handle non-null),
+                                        animation running, clean exit
+```
+
+`Settings...` currently only logs "settings requested"; step 5.2 makes it work.
 
 ### Step 5.2 — "Settings…" launches settings exe
 - Spawn `wsnow-settings.exe` if present; otherwise fall back to editing the

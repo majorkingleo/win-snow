@@ -186,7 +186,31 @@ LRESULT CALLBACK controlWindowProc( HWND window, UINT message, WPARAM wparam, LP
             app->setPaused( true );
             return 0;
 
+        case WM_WINSNOW_TRAY:
+            switch( static_cast<UINT>( lparam ) ) {
+                case WM_RBUTTONUP:
+                case WM_CONTEXTMENU:
+                    app->showTrayMenu();
+                    return 0;
+
+                case WM_LBUTTONDBLCLK:
+                    app->togglePause();
+                    return 0;
+
+                default:
+                    return 0;
+            }
+
+        case WM_COMMAND:
+            app->onTrayCommand( LOWORD( wparam ) );
+            return 0;
+
         default:
+            if( message != 0 && message == taskbarCreatedMessage() ) {
+                logMessage( "explorer restarted, re-adding the tray icon" );
+                app->refreshTrayIcon();
+                return 0;
+            }
             break;
     }
 
@@ -249,15 +273,19 @@ bool SnowApp::start( HINSTANCE instance, const Config & config,
         return false;
     }
 
+
     // Anti-aliased sprites are pre-rendered once per (pattern, scale, colour);
     // without GDI+ the cache falls back to its own nearest neighbour renderer.
     if( initGdiPlus() ) {
         m_cache.setRenderer( renderSpriteGdiPlus );
     }
 
+
     if( !createControlWindow( error ) ) {
         return false;
     }
+
+    createTray();
 
     createLayers();
 
@@ -269,6 +297,111 @@ bool SnowApp::start( HINSTANCE instance, const Config & config,
     return true;
 }
 
+void SnowApp::createTray()
+{
+    // The icon is rendered from the largest flake pattern, so the tray shows
+    // the same snow that is falling.
+    int largest = 0;
+
+    for( int id = 1; id < m_cache.count(); ++id ) {
+        if( m_cache.pattern( id ).width > m_cache.pattern( largest ).width ) {
+            largest = id;
+        }
+    }
+
+    const Sprite iconSprite = m_cache.get( largest, 4, m_config.color );
+
+    m_trayIcon = createIconFromSprite( iconSprite, 32 );
+
+    if( m_trayIcon == nullptr ) {
+        logMessage( "cannot build the tray icon" );
+        return;
+    }
+
+    if( !m_tray.add( m_control, WM_WINSNOW_TRAY, m_trayIcon, L"WinSnow" ) ) {
+        return;
+    }
+
+    m_trayMenu = CreatePopupMenu();
+
+    if( m_trayMenu == nullptr ) {
+        logMessage( "cannot create the tray menu" );
+        return;
+    }
+
+    AppendMenuW( m_trayMenu, MF_STRING, TRAY_PAUSE, m_animator && m_animator->paused() ? L"Resume" : L"Pause" );
+    AppendMenuW( m_trayMenu, MF_STRING, TRAY_RELOAD, L"Reload configuration" );
+    AppendMenuW( m_trayMenu, MF_STRING, TRAY_SETTINGS, L"Settings..." );
+    AppendMenuW( m_trayMenu, MF_SEPARATOR, 0, nullptr );
+    AppendMenuW( m_trayMenu, MF_STRING, TRAY_QUIT, L"Quit" );
+}
+
+void SnowApp::refreshTrayIcon()
+{
+    m_tray.reAdd();
+}
+
+void SnowApp::togglePause()
+{
+    const bool paused = !this->paused();
+
+    setPaused( paused );
+
+    logMessage( paused ? "paused" : "resumed" );
+
+    if( m_trayMenu != nullptr ) {
+        ModifyMenuW( m_trayMenu, TRAY_PAUSE, MF_BYCOMMAND | MF_STRING, TRAY_PAUSE,
+                     paused ? L"Resume" : L"Pause" );
+    }
+
+    m_tray.setTooltip( paused ? L"WinSnow (paused)" : L"WinSnow" );
+}
+
+void SnowApp::showTrayMenu()
+{
+    if( m_trayMenu == nullptr || m_control == nullptr ) {
+        return;
+    }
+
+    POINT cursor{};
+    GetCursorPos( &cursor );
+
+    // Without this the menu stays on screen when the user clicks elsewhere.
+    SetForegroundWindow( m_control );
+
+    TrackPopupMenu( m_trayMenu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, cursor.x, cursor.y,
+                    0, m_control, nullptr );
+
+    // Documented workaround for the "menu does not close" bug.
+    PostMessageW( m_control, WM_NULL, 0, 0 );
+}
+
+void SnowApp::onTrayCommand( unsigned command )
+{
+    switch( command ) {
+        case TRAY_PAUSE:
+            togglePause();
+            break;
+
+        case TRAY_RELOAD:
+            reloadConfig();
+            break;
+
+        case TRAY_SETTINGS:
+            logMessage( "settings requested" );
+            requestSettings();
+            break;
+
+        case TRAY_QUIT:
+            logMessage( "quit requested from the tray" );
+            PostQuitMessage( 0 );
+            break;
+
+        default:
+            break;
+    }
+}
+
 void SnowApp::stop()
 {
     if( m_animator ) {
@@ -277,6 +410,18 @@ void SnowApp::stop()
     }
 
     destroyLayers();
+
+    m_tray.remove();
+
+    if( m_trayMenu != nullptr ) {
+        DestroyMenu( m_trayMenu );
+        m_trayMenu = nullptr;
+    }
+
+    if( m_trayIcon != nullptr ) {
+        DestroyIcon( m_trayIcon );
+        m_trayIcon = nullptr;
+    }
 
     if( m_control != nullptr ) {
         WTSUnRegisterSessionNotification( m_control );
@@ -337,6 +482,11 @@ void SnowApp::setPaused( bool paused )
 bool SnowApp::paused() const
 {
     return m_animator ? m_animator->paused() : false;
+}
+
+void SnowApp::requestSettings()
+{
+    logMessage( "the settings application is not available yet" );
 }
 
 void SnowApp::reloadConfig()
