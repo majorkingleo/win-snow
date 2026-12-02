@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Build and run the platform independent tests on the build host (no Win32,
-# no Wine). Fast feedback loop for the config layer and, later, the particle
-# engine.
+# no Wine). Fast feedback loop for the config layer, the sprite cache and,
+# later, the particle engine.
 #
 set -euo pipefail
 
@@ -30,6 +30,7 @@ INCLUDES=(
 )
 
 CXXFLAGS=(-std=c++20 -O1 -g -Wall -Wextra -Wno-deprecated-declarations "${INCLUDES[@]}")
+DEFINES=(-DWINSNOW_RESOURCE_DIR="\"$ROOT/resources\"")
 
 # cpputils sources the config and logger layers need. Coloured output is used
 # by OutDebug, the format helpers build every log message.
@@ -55,25 +56,48 @@ PROJECT_SOURCES=(
   "$ROOT/src/common/config/Configfile2.cc"
   "$ROOT/src/common/config/ConfigWinSnow.cc"
   "$ROOT/src/common/config/ConfigGlobal.cc"
+  "$ROOT/src/snow/flake.cpp"
 )
+
+# name of the test binary -> source files that provide main() and the checks
+declare -A TESTS=(
+  [config_test]="$ROOT/src/common/config_test.cpp"
+  [flake_test]="$ROOT/src/snow/flake_test.cpp"
+)
+TEST_ORDER=(config_test flake_test)
+
+object_of() {
+  echo "$BUILD/obj/$(echo "${1#${ROOT}/}" | tr '/' '_' | sed -E 's/\.(cc|cpp|c)$/.o/')"
+}
 
 mkdir -p "$BUILD/obj"
 
 OBJECTS=()
 for source in "${CPPUTILS_SOURCES[@]}" "${PROJECT_SOURCES[@]}"; do
-  object="$BUILD/obj/$(echo "${source#${ROOT}/}" | tr '/' '_' | sed -E 's/\.(cc|cpp|c)$/.o/')"
+  object=$(object_of "$source")
   OBJECTS+=("$object")
 
   if [ ! -f "$object" ] || [ "$source" -nt "$object" ]; then
     echo "== compile ${source#${ROOT}/}"
-    "$CXX" "${CXXFLAGS[@]}" -c "$source" -o "$object"
+    "$CXX" "${CXXFLAGS[@]}" "${DEFINES[@]}" -c "$source" -o "$object"
   fi
 done
 
-echo "== link config_test"
-"$CXX" "${CXXFLAGS[@]}" -o "$BUILD/config_test" \
-  "$ROOT/src/common/config_test.cpp" \
-  "${OBJECTS[@]}"
+failed=0
+for test in "${TEST_ORDER[@]}"; do
+  echo "== link $test"
+  "$CXX" "${CXXFLAGS[@]}" "${DEFINES[@]}" -o "$BUILD/$test" \
+    "${TESTS[$test]}" "${OBJECTS[@]}"
 
-echo "== run config_test"
-"$BUILD/config_test"
+  echo "== run $test"
+  if ! "$BUILD/$test"; then
+    failed=1
+  fi
+done
+
+if [ "$failed" -ne 0 ]; then
+  echo "TESTS FAILED" >&2
+  exit 1
+fi
+
+echo "all native tests passed"
