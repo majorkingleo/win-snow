@@ -43,7 +43,8 @@ struct RainDrop
 {
     double  x{0};
     double  y{0};
-    double  speed{0};
+    double  dx{0};
+    double  dy{0};
     int     length{6};
     std::uint8_t z{0};
 };

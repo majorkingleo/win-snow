@@ -18,6 +18,7 @@
 */
 #include "renderer.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace wsn {
@@ -68,6 +69,20 @@ inline std::uint32_t over( std::uint32_t source, std::uint32_t destination )
     const std::uint32_t outB = ( source        & 0xFFu) + dstB;
 
     return (outA << 24) | (outR << 16) | (outG << 8) | outB;
+}
+
+/// Blends one pixel with premultiplied source-over, clipped to the buffer.
+inline void blendPixel( std::uint32_t * buffer, int width, int height, int x, int y,
+                        std::uint32_t source, std::uint32_t factor )
+{
+    if( x < 0 || y < 0 || x >= width || y >= height ) {
+        return;
+    }
+
+    const std::size_t index = static_cast<std::size_t>( y ) * static_cast<std::size_t>( width )
+                            + static_cast<std::size_t>( x );
+
+    buffer[index] = over( fade( source, factor ), buffer[index] );
 }
 
 } // namespace
@@ -125,6 +140,70 @@ void blitSprite( std::uint32_t * buffer, int width, int height,
 
             destinationRow[x + sx] = over( fade( source, factor ), destinationRow[x + sx] );
         }
+    }
+}
+
+void drawLine( std::uint32_t * buffer, int width, int height,
+               double x0, double y0, double x1, double y1,
+               std::uint32_t pixel, std::uint32_t factor )
+{
+    if( buffer == nullptr || width <= 0 || height <= 0 || pixel == 0u ) {
+        return;
+    }
+
+    const double deltaX = x1 - x0;
+    const double deltaY = y1 - y0;
+
+    // One step per device pixel along the longer axis; rain lines are short and
+    // nearly vertical, so this is a handful of blends per drop.
+    const double steps = std::max( std::abs( deltaX ), std::abs( deltaY ) );
+    const int count = static_cast<int>( steps + 0.5 );
+
+    if( count <= 0 ) {
+        blendPixel( buffer, width, height, static_cast<int>( x0 + 0.5 ), static_cast<int>( y0 + 0.5 ), pixel, factor );
+        return;
+    }
+
+    for( int i = 0; i <= count; ++i ) {
+        const double t = static_cast<double>( i ) / static_cast<double>( count );
+        const double x = x0 + deltaX * t;
+        const double y = y0 + deltaY * t;
+
+        blendPixel( buffer, width, height,
+                    static_cast<int>( x + 0.5 ), static_cast<int>( y + 0.5 ),
+                    pixel, factor );
+    }
+}
+
+void renderRain( const RainEngine & engine,
+                 std::uint32_t * buffer, int width, int height,
+                 std::uint32_t color )
+{
+    clear( buffer, width, height );
+
+    if( buffer == nullptr || width <= 0 || height <= 0 ) {
+        return;
+    }
+
+    // Rain is drawn translucent so overlapping drops build up instead of
+    // covering each other with a flat colour.
+    constexpr std::uint32_t DROP_ALPHA = 180u;
+
+    const std::uint32_t red   = ((color >> 16) & 0xFFu) * DROP_ALPHA / 255u;
+    const std::uint32_t green = ((color >>  8) & 0xFFu) * DROP_ALPHA / 255u;
+    const std::uint32_t blue  = ( color        & 0xFFu) * DROP_ALPHA / 255u;
+    const std::uint32_t pixel = (DROP_ALPHA << 24) | (red << 16) | (green << 8) | blue;
+
+    for( const RainDrop & drop : engine.drops() ) {
+        const double speed = std::sqrt( drop.dx * drop.dx + drop.dy * drop.dy );
+        const double factor = (speed > 0.0) ? (static_cast<double>( drop.length ) / speed) : 0.0;
+
+        // The tail trails behind the head, along the direction of travel.
+        const double tailX = drop.x - drop.dx * factor;
+        const double tailY = drop.y - drop.dy * factor;
+
+        drawLine( buffer, width, height, tailX, tailY, drop.x, drop.y,
+                  pixel, depthFactor( drop.z ) );
     }
 }
 

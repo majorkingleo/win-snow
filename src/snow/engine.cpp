@@ -165,6 +165,7 @@ void Engine::update( double dt, int width, int height )
     // bottom; the sides only happen with drift, and those come back in at the
     // top like the ones that fell through.
     const double speed = m_params.speed;
+    const bool wasFull = m_flakes.size() >= static_cast<std::size_t>( m_params.maxParticles );
 
     std::size_t kept = 0;
 
@@ -189,16 +190,30 @@ void Engine::update( double dt, int width, int height )
 
     m_flakes.resize( kept );
 
-    // Fill up gradually, independent of the frame rate.
+    const std::size_t target = static_cast<std::size_t>( m_params.maxParticles );
+
+    if( wasFull ) {
+        // A full screen stays full: flakes that just left are replaced in the
+        // same frame, otherwise the density would drift downwards whenever a
+        // flake falls faster than the fill rate.
+        while( m_flakes.size() < target ) {
+            spawnOne( width, height );
+        }
+
+        m_spawnAccumulator = 0.0;
+        return;
+    }
+
+    // Still filling: add flakes at a fixed rate, independent of the frame rate,
+    // so the screen does not start with a wall of snow.
     m_spawnAccumulator += m_params.spawnPerSecond * dt;
 
-    while( m_spawnAccumulator >= 1.0 && m_flakes.size() < static_cast<std::size_t>( m_params.maxParticles ) ) {
+    while( m_spawnAccumulator >= 1.0 && m_flakes.size() < target ) {
         spawnOne( width, height );
         m_spawnAccumulator -= 1.0;
     }
 
-    // Do not bank a backlog while the screen is full; otherwise a resize would
-    // be flooded with flakes the moment room appears.
+    // Do not bank a backlog; a resize would otherwise release a burst.
     if( m_spawnAccumulator >= 1.0 ) {
         m_spawnAccumulator = 1.0;
     }

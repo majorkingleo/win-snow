@@ -99,6 +99,8 @@ win-snow/
       engine_test.cpp        native tests for the simulation
       renderer.h/.cpp        ARGB DIB blitting (premultiplied)
       renderer_test.cpp      native tests for the blitter
+      rain.h/.cpp            rain simulation
+      rain_test.cpp          native tests for the rain
       overlay.h/.cpp         one Win32 layered window per monitor
       tray.h/.cpp            tray icon: pause/resume/settings/quit
       main.cpp               message loop + timers + IPC
@@ -134,7 +136,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0 done, Phase 1 steps 1.1-1.4 done.** Start with step 1.5.
+Progress: **Phase 0 and Phase 1 done.** Start with Phase 2 step 2.1.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -323,13 +325,46 @@ over a whole frame, and a 320x200 frame with ~3177 visible pixels. A rendered
 800x500 frame was converted to PNG and eyeballed: flakes of several shapes fall
 with visible depth shading.
 
-### Step 1.5 — Rain
+### ~~Step 1.5 — Rain~~ DONE
 - Extend engine with rain drops (fast vertical lines, spawn from top, slight
   slant). CLI `--type rain`.
 - Verify: native test covers rain update/render bounds.
 
-### Phase 1 exit criteria
+**Done.** Files: `src/snow/rain.h/.cpp` (class `RainEngine`),
+`src/snow/rain_test.cpp`, plus `drawLine`/`renderRain` in the renderer.
+
+- A separate `RainEngine` instead of a mode flag inside `Engine`: the two
+  simulations share the shape of their loop but nothing else, and a mode flag
+  would push a branch into every inner loop.
+- `RainDrop` carries `dx`/`dy` instead of a single `speed`, so the tail can be
+  drawn along the real direction of travel.
+- Speed 700..1100 px/s (same exponential skew), slant +-80 px/s, drop length
+  8..20 px, depth 0..250.
+- `spawnPerSecond` is 400 for rain, not 150: a drop crosses the screen in about
+  a second, so the fill rate has to be much higher or the density never reaches
+  `maxParticles`.
+- `renderRain` draws each drop as a translucent line (alpha 180) so overlapping
+  drops build up instead of covering each other with a flat colour.
+
+**Behaviour change in `Engine` (snow) as well:** once the screen is full, flakes
+that leave are replaced in the same frame instead of waiting for the accumulator.
+Without it the density of a large screen slowly drifts down, because the leave
+rate exceeds the fill rate. Both engines now share that rule.
+
+### ~~Phase 1 exit criteria~~ DONE
 - `scripts/test-engine-linux.sh` runs all engine tests green on Linux.
+
+```
+config tests:   all checks passed
+flake tests:    all checks passed   (flake0.xpm: 3 x 3, 5 opaque pixels)
+engine tests:   all checks passed
+renderer tests: all checks passed   (60 flakes -> 3241 visible pixels)
+rain tests:     all checks passed   (105 drops -> 1411 visible pixels)
+all native tests passed
+```
+
+Both a snow and a rain frame were rendered to PNG and eyeballed: several flake
+shapes with visible depth shading, and slanted drops of varying length.
 
 ---
 

@@ -20,6 +20,7 @@
 
 #include "engine.h"
 #include "flake.h"
+#include "rain.h"
 
 #include <cstdint>
 
@@ -51,5 +52,15 @@ void blitSprite( std::uint32_t * buffer, int width, int height,
 void render( const Engine & engine, SpriteCache & cache,
              std::uint32_t * buffer, int width, int height,
              std::uint32_t color );
+
+/// Draws a straight line with premultiplied source-over, clipped to the buffer.
+void drawLine( std::uint32_t * buffer, int width, int height,
+               double x0, double y0, double x1, double y1,
+               std::uint32_t pixel, std::uint32_t factor = 255 );
+
+/// Clears the buffer and draws every drop of `engine` as a short slanted line.
+void renderRain( const RainEngine & engine,
+                 std::uint32_t * buffer, int width, int height,
+                 std::uint32_t color );
 
 } // namespace wsn

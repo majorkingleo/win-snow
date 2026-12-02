@@ -227,6 +227,7 @@ void testParticleDefaults()
 
     const wsn::RainDrop drop;
     checkEqual( drop.length, 6, "raindrop default length" );
+    checkEqual( drop.dy, 0.0, "raindrop default fall speed" );
 }
 
 } // namespace

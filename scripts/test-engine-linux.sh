@@ -59,6 +59,7 @@ PROJECT_SOURCES=(
   "$ROOT/src/snow/flake.cpp"
   "$ROOT/src/snow/engine.cpp"
   "$ROOT/src/snow/renderer.cpp"
+  "$ROOT/src/snow/rain.cpp"
 )
 
 # name of the test binary -> source files that provide main() and the checks
@@ -67,8 +68,9 @@ declare -A TESTS=(
   [flake_test]="$ROOT/src/snow/flake_test.cpp"
   [engine_test]="$ROOT/src/snow/engine_test.cpp"
   [renderer_test]="$ROOT/src/snow/renderer_test.cpp"
+  [rain_test]="$ROOT/src/snow/rain_test.cpp"
 )
-TEST_ORDER=(config_test flake_test engine_test renderer_test)
+TEST_ORDER=(config_test flake_test engine_test renderer_test rain_test)
 
 object_of() {
   echo "$BUILD/obj/$(echo "${1#${ROOT}/}" | tr '/' '_' | sed -E 's/\.(cc|cpp|c)$/.o/')"
