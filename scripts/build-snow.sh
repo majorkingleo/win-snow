@@ -17,6 +17,7 @@ OBJ="$OUT/obj"
 
 CXX=${CXX:-x86_64-w64-mingw32-g++}
 STRIP=${STRIP:-x86_64-w64-mingw32-strip}
+WINDRES=${WINDRES:-x86_64-w64-mingw32-windres}
 
 if [ ! -d "$CPPUTILS/cpputilsshared" ]; then
   echo "missing $CPPUTILS/cpputilsshared" >&2
@@ -63,6 +64,8 @@ PROJECT_SOURCES=(
   "$ROOT/src/snow/rain.cpp"
   "$ROOT/src/snow/animator.cpp"
   "$ROOT/src/snow/overlay.cpp"
+  "$ROOT/src/snow/flake_resources.cpp"
+  "$ROOT/src/snow/app.cpp"
   "$ROOT/src/snow/main.cpp"
 )
 
@@ -97,6 +100,23 @@ for source in "${CPPUTILS_SOURCES[@]}" "${PROJECT_SOURCES[@]}"; do
     "$CXX" "${CXXFLAGS[@]}" -c "$source" -o "$object"
   fi
 done
+
+# The flake XPM files are compiled into the executable as custom resources, so
+# wsnow.exe does not depend on its working directory or on side files. The list
+# is generated, so adding a flake file is enough to ship it.
+RESOURCE_RC="$OUT/winsnow-res.rc"
+RESOURCE_O="$OUT/winsnow-res.o"
+
+echo "== resources"
+: > "$RESOURCE_RC"
+flake=0
+while [ -f "$ROOT/resources/pixmaps/flake$flake.xpm" ]; do
+  printf 'FLAKE%d XPM "%s"\n' "$flake" "$ROOT/resources/pixmaps/flake$flake.xpm" >> "$RESOURCE_RC"
+  flake=$((flake + 1))
+done
+echo "-- $flake flake patterns" >&2
+"$WINDRES" -i "$RESOURCE_RC" -o "$RESOURCE_O"
+OBJECTS+=("$RESOURCE_O")
 
 echo "== link wsnow.exe"
 "$CXX" "${CXXFLAGS[@]}" "${SUBSYSTEM[@]}" -o "$OUT/wsnow.exe" "${OBJECTS[@]}" "${RUNTIME[@]}" "${LIBS[@]}"

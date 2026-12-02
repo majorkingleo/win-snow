@@ -278,7 +278,34 @@ bool splitColorLine( const std::string & line, int charsPerPixel,
 // ────────────────────────────────────────────────────────────────────────
 // XPM parsing
 
-bool loadXpmToARGB( const std::string & path,
+namespace {
+
+/// Splits a blob into lines and collects the literals of the enabled
+/// preprocessor branches.
+void collectLiterals( const char * data, std::size_t size, std::vector<std::string> & out )
+{
+    std::vector<ConditionalState> stack;
+
+    std::string line;
+
+    for( std::size_t i = 0; i < size; ++i ) {
+        const char c = data[i];
+
+        if( c == '\n' ) {
+            appendLiterals( line, stack, out );
+            line.clear();
+        } else if( c != '\r' ) {
+            line += c;
+        }
+    }
+
+    if( !line.empty() ) {
+        appendLiterals( line, stack, out );
+    }
+}
+
+/// Turns the collected literals into a premultiplied ARGB bitmap.
+bool parseLiterals( const std::vector<std::string> & literals, const std::string & source,
                     int & width, int & height,
                     std::vector<std::uint32_t> & premul,
                     std::string * error )
@@ -290,22 +317,8 @@ bool loadXpmToARGB( const std::string & path,
         return false;
     };
 
-    std::ifstream file( path, std::ios::in | std::ios::binary );
-
-    if( !file ) {
-        return fail( "cannot open '" + path + "'" );
-    }
-
-    std::vector<std::string> literals;
-    std::vector<ConditionalState> stack;
-
-    std::string line;
-    while( std::getline( file, line ) ) {
-        appendLiterals( line, stack, literals );
-    }
-
     if( literals.empty() ) {
-        return fail( "'" + path + "' contains no XPM string literals" );
+        return fail( source + " contains no XPM string literals" );
     }
 
     std::istringstream header( literals.front() );
@@ -316,11 +329,11 @@ bool loadXpmToARGB( const std::string & path,
     int charsPerPixel = 0;
 
     if( !(header >> columns >> rows >> colors >> charsPerPixel) ) {
-        return fail( "'" + path + "': bad XPM header '" + literals.front() + "'" );
+        return fail( source + ": bad XPM header '" + literals.front() + "'" );
     }
 
     if( columns <= 0 || rows <= 0 || colors <= 0 || charsPerPixel <= 0 ) {
-        return fail( "'" + path + "': invalid XPM geometry" );
+        return fail( source + ": invalid XPM geometry" );
     }
 
     const std::size_t colorStart = 1;
@@ -328,7 +341,7 @@ bool loadXpmToARGB( const std::string & path,
     const std::size_t pixelEnd = pixelStart + static_cast<std::size_t>( rows );
 
     if( literals.size() < pixelEnd ) {
-        return fail( "'" + path + "': truncated XPM, expected "
+        return fail( source + ": truncated XPM, expected "
                      + std::to_string( pixelEnd ) + " literals, found "
                      + std::to_string( literals.size() ) );
     }
@@ -340,7 +353,7 @@ bool loadXpmToARGB( const std::string & path,
         std::string spec;
 
         if( !splitColorLine( literals[i], charsPerPixel, key, spec ) ) {
-            return fail( "'" + path + "': bad colour line '" + literals[i] + "'" );
+            return fail( source + ": bad colour line '" + literals[i] + "'" );
         }
 
         std::uint32_t argb = 0;
@@ -386,6 +399,48 @@ bool loadXpmToARGB( const std::string & path,
     }
 
     return true;
+}
+
+} // namespace
+
+bool loadXpmFromMemory( const char * data, std::size_t size,
+                        int & width, int & height,
+                        std::vector<std::uint32_t> & premul,
+                        std::string * error )
+{
+    if( data == nullptr || size == 0 ) {
+        if( error ) {
+            *error = "empty XPM data";
+        }
+        return false;
+    }
+
+    std::vector<std::string> literals;
+    collectLiterals( data, size, literals );
+
+    return parseLiterals( literals, "<memory>", width, height, premul, error );
+}
+
+bool loadXpmToARGB( const std::string & path,
+                    int & width, int & height,
+                    std::vector<std::uint32_t> & premul,
+                    std::string * error )
+{
+    std::ifstream file( path, std::ios::in | std::ios::binary );
+
+    if( !file ) {
+        if( error ) {
+            *error = "cannot open '" + path + "'";
+        }
+        return false;
+    }
+
+    std::string text( (std::istreambuf_iterator<char>( file )), std::istreambuf_iterator<char>() );
+
+    std::vector<std::string> literals;
+    collectLiterals( text.data(), text.size(), literals );
+
+    return parseLiterals( literals, "'" + path + "'", width, height, premul, error );
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -484,6 +539,12 @@ bool SpriteCache::load( const std::string & directory, std::string * error )
     }
 
     return true;
+}
+
+void SpriteCache::setPatterns( std::vector<Sprite> patterns )
+{
+    m_patterns = std::move( patterns );
+    m_cache.clear();
 }
 
 const Sprite & SpriteCache::pattern( int id ) const

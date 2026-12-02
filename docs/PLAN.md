@@ -103,6 +103,8 @@ win-snow/
       rain_test.cpp          native tests for the rain
       overlay.h/.cpp         one Win32 layered window per monitor
       animator.h/.cpp        DwmFlush paced frame loop on its own thread
+      app.h/.cpp             SnowApp: overlay + sprites + simulation + loop
+      flake_resources.h/.cpp embedded XPM resources -> sprite cache
       main.cpp               process entry, message loop
       tray.h/.cpp            tray icon: pause/resume/settings/quit
       main.cpp               message loop + timers + IPC
@@ -138,7 +140,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0, Phase 1, Phase 2 done (build side).** Start with Phase 3 step 3.1.
+Progress: **Phase 0-2 and step 3.1 done (build side).** Start with step 3.2.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -473,10 +475,43 @@ that the wave pattern is visible over the desktop.
 
 ## Phase 3 — Integrate engine + overlay = `wsnow.exe` v1
 
-### Step 3.1 — Render engine into overlay DIB
+### ~~Step 3.1 — Render engine into overlay DIB~~ DONE (visual check deferred)
 - Connect Phase 1 engine to the overlay's DIB pixels each tick.
 - CLI: `--type`, `--particles`, `--speed`, `--scale`, `--color`.
 - Verify: Wine screenshot shows snow moving over the desktop.
+
+**Done.** Files: `src/snow/app.h/.cpp` (`SnowApp`), `src/snow/flake_resources.h/.cpp`,
+`loadXpmFromMemory` in `flake.h/.cpp`, `SpriteCache::setPatterns`,
+`src/snow/main.cpp` reduced to CLI + config + message pump.
+
+- `SnowApp` owns the overlay, the sprite cache, both simulations and the frame
+  loop, so `main.cpp` stays "parse, start, pump, stop".
+- Each frame: `update(dt)` -> `render(...)`/`renderRain(...)` into
+  `overlay.pixels()` -> `overlay.present()`. Nothing is copied in between: the
+  DIB *is* the render target.
+- Patterns are **compiled into the executable**: `scripts/build-snow.sh`
+  generates a `.rc` with `FLAKE0..FLAKEN` of type `XPM` and runs `windres`, and
+  `loadFlakesFromResources()` reads them with `FindResource` plus
+  `loadXpmFromMemory()`. `wsnow.exe` therefore does not depend on the working
+  directory or on side files. Adding `flake7.xpm` is enough to ship it.
+- Seeds come from the steady clock, the process id and `std::random_device`, so
+  two runs do not show the same snowfall.
+- Rain uses `particles * 2`: rain reads better at higher density than snow.
+- The `main` loop now waits with `MsgWaitForMultipleObjects` and logs the fps
+  every five seconds; the animation itself keeps running on its own thread.
+
+Verify (build side, passing):
+
+```
+scripts/build-snow.sh        -> 7 flake patterns embedded, wsnow.exe (1723932 bytes)
+objdump -h wsnow.exe         -> .rsrc present
+scripts/test-engine-linux.sh -> all native tests passed
+```
+
+`flake_test` gained a memory-loader case that checks `loadXpmFromMemory` and
+`loadXpmToARGB` produce identical bitmaps.
+
+**Deferred to Windows:** that the snow actually moves over the desktop.
 
 ### Step 3.2 — Multi-monitor
 - Enumerate monitors (`EnumDisplayMonitors`), create one overlay per monitor,

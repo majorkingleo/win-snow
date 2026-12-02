@@ -36,6 +36,13 @@ struct Sprite
     bool empty() const { return width <= 0 || height <= 0 || pixels.empty(); }
 };
 
+/// Parses XPM data that is already in memory (the resource form of the same
+/// files) and returns it as a premultiplied ARGB bitmap.
+bool loadXpmFromMemory( const char * data, std::size_t size,
+                        int & width, int & height,
+                        std::vector<std::uint32_t> & premul,
+                        std::string * error = nullptr );
+
 /// Reads an XPM file and returns it as a premultiplied ARGB bitmap.
 ///
 /// The xsnow XPM files are C sources (`XPM_TYPE *snow0_xpm[] = { "3 3 2 1 ",
@@ -66,6 +73,10 @@ public:
 
     /// Raw pattern as parsed from the XPM, without tint or scaling.
     const Sprite & pattern( int id ) const;
+
+    /// Replaces the patterns with already parsed ones. Used by the Win32
+    /// resource loader, which reads the same XPM files out of the executable.
+    void setPatterns( std::vector<Sprite> patterns );
 
     /// Number of loaded patterns.
     int count() const { return static_cast<int>( m_patterns.size() ); }

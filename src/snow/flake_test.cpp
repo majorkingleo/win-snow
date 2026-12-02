@@ -21,7 +21,9 @@
 #include "snow/flake.h"
 
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 
 namespace {
@@ -93,6 +95,40 @@ void testLoadFlake0( const std::string & directory )
 
     std::cout << "  flake0.xpm: " << width << " x " << height
               << ", " << visible << " opaque pixels" << std::endl;
+}
+
+void testLoadFromMemory( const std::string & directory )
+{
+    // The Win32 resource loader hands the XPM in as a memory blob, so the same
+    // parser has to work without a file.
+    std::ifstream file( directory + "/flake1.xpm", std::ios::in | std::ios::binary );
+
+    check( static_cast<bool>( file ), "flake1.xpm can be read for the memory test" );
+
+    const std::string text( (std::istreambuf_iterator<char>( file )), std::istreambuf_iterator<char>() );
+
+    int width = 0;
+    int height = 0;
+    std::vector<std::uint32_t> pixels;
+    std::string error;
+
+    check( wsn::loadXpmFromMemory( text.data(), text.size(), width, height, pixels, &error ),
+           "loadXpmFromMemory: " + error );
+    checkEqual( width, 8, "memory loaded width" );
+    checkEqual( height, 8, "memory loaded height" );
+    checkEqual( pixels.size(), static_cast<std::size_t>( 64 ), "memory loaded pixel count" );
+
+    // The file loader must produce exactly the same bitmap.
+    int fileWidth = 0;
+    int fileHeight = 0;
+    std::vector<std::uint32_t> filePixels;
+
+    check( wsn::loadXpmToARGB( directory + "/flake1.xpm", fileWidth, fileHeight, filePixels ),
+           "loadXpmToARGB for comparison" );
+    check( pixels == filePixels, "memory and file loaders agree" );
+
+    check( !wsn::loadXpmFromMemory( nullptr, 0, width, height, pixels, &error ),
+           "empty memory input is rejected" );
 }
 
 void testBadInputs()
@@ -200,6 +236,7 @@ int main( int argc, char ** argv )
     std::cout << "flake tests: using " << directory << std::endl;
 
     testLoadFlake0( directory );
+    testLoadFromMemory( directory );
     testBadInputs();
     testCacheLoad( directory );
     testCacheTint( directory );
