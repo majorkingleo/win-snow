@@ -21,6 +21,8 @@
 #include "flake_resources.h"
 #include "renderer.h"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <random>
 
@@ -28,26 +30,107 @@ namespace wsn {
 
 namespace {
 
-RECT primaryWorkArea()
+const wchar_t * CONTROL_CLASS = L"WinSnowControl";
+
+/// One entry of the monitor enumeration.
+struct MonitorEntry
 {
-    RECT area{};
+    std::string  name;          ///< "\\.\DISPLAY1"
+    std::string  shortName;     ///< "DISPLAY1"
+    RECT         work{};
+    int          index{0};
+};
 
-    POINT origin{ 0, 0 };
-    const HMONITOR monitor = MonitorFromPoint( origin, MONITOR_DEFAULTTOPRIMARY );
-
-    MONITORINFO info{};
-    info.cbSize = sizeof( info );
-
-    if( monitor != nullptr && GetMonitorInfoW( monitor, &info ) ) {
-        area = info.rcWork;
-    } else {
-        area.left = 0;
-        area.top = 0;
-        area.right = GetSystemMetrics( SM_CXSCREEN );
-        area.bottom = GetSystemMetrics( SM_CYSCREEN );
+std::string wideToUtf8( const wchar_t * text )
+{
+    if( text == nullptr || *text == L'\0' ) {
+        return {};
     }
 
-    return area;
+    const int length = WideCharToMultiByte( CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr );
+
+    if( length <= 1 ) {
+        return {};
+    }
+
+    std::string result( static_cast<std::size_t>( length - 1 ), '\0' );
+    WideCharToMultiByte( CP_UTF8, 0, text, -1, result.data(), length, nullptr, nullptr );
+
+    return result;
+}
+
+std::string toLower( std::string text )
+{
+    for( char & c : text ) {
+        c = static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) );
+    }
+
+    return text;
+}
+
+/// "\\.\DISPLAY1" -> "DISPLAY1"
+std::string shortMonitorName( const std::string & name )
+{
+    const std::string::size_type position = name.find_last_of( '\\' );
+
+    if( position == std::string::npos ) {
+        return name;
+    }
+
+    return name.substr( position + 1 );
+}
+
+BOOL CALLBACK collectMonitor( HMONITOR monitor, HDC, LPRECT, LPARAM parameter )
+{
+    auto * entries = reinterpret_cast<std::vector<MonitorEntry> *>( parameter );
+
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof( info );
+
+    if( GetMonitorInfoW( monitor, &info ) == FALSE ) {
+        return TRUE;
+    }
+
+    MonitorEntry entry;
+    entry.name = wideToUtf8( info.szDevice );
+    entry.shortName = shortMonitorName( entry.name );
+    entry.work = info.rcWork;
+    entry.index = static_cast<int>( entries->size() );
+
+    entries->push_back( entry );
+
+    return TRUE;
+}
+
+std::vector<MonitorEntry> enumerateMonitors()
+{
+    std::vector<MonitorEntry> entries;
+
+    EnumDisplayMonitors( nullptr, nullptr, collectMonitor, reinterpret_cast<LPARAM>( &entries ) );
+
+    return entries;
+}
+
+/// A monitor is skipped when `--ignore` names it, by device name, by short name
+/// or by its zero based index.
+bool isIgnored( const std::vector<std::string> & ignore,
+                const std::string & name,
+                const std::string & shortName,
+                int index )
+{
+    const std::string lowerName = toLower( name );
+    const std::string lowerShort = toLower( shortName );
+    const std::string indexText = std::to_string( index );
+
+    for( const std::string & candidate : ignore ) {
+        const std::string lower = toLower( candidate );
+
+        if( lower == lowerName || lower == lowerShort || lower == indexText ) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 std::uint32_t randomSeed()
@@ -59,6 +142,33 @@ std::uint32_t randomSeed()
     std::random_device device;
 
     return static_cast<std::uint32_t>( now ^ (static_cast<long long>( device() ) << 17) ^ GetCurrentProcessId() );
+}
+
+LRESULT CALLBACK controlWindowProc( HWND window, UINT message, WPARAM wparam, LPARAM lparam )
+{
+    return DefWindowProcW( window, message, wparam, lparam );
+}
+
+bool registerControlClass( HINSTANCE instance )
+{
+    static bool registered = false;
+
+    if( registered ) {
+        return true;
+    }
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof( wc );
+    wc.lpfnWndProc = controlWindowProc;
+    wc.hInstance = instance;
+    wc.lpszClassName = CONTROL_CLASS;
+
+    if( RegisterClassExW( &wc ) == 0 ) {
+        return false;
+    }
+
+    registered = true;
+    return true;
 }
 
 } // namespace
@@ -79,19 +189,11 @@ bool SnowApp::start( HINSTANCE instance, const Config & config, std::string * er
         return false;
     }
 
-    const RECT area = primaryWorkArea();
-
-    if( !m_overlay.create( instance, area, "overlay" ) ) {
-        if( error ) {
-            *error = "cannot create the overlay window";
-        }
+    if( !createControlWindow( error ) ) {
         return false;
     }
 
-    m_snow.setSeed( randomSeed() );
-    m_rain.setSeed( randomSeed() );
-
-    configureEngines( m_overlay.width(), m_overlay.height() );
+    createLayers();
 
     m_animator = std::make_unique<Animator>( [this]( double dt ) { frame( dt ); } );
     m_animator->start( 60.0 );
@@ -108,47 +210,137 @@ void SnowApp::stop()
         m_animator.reset();
     }
 
-    m_overlay.destroy();
+    destroyLayers();
+
+    if( m_control != nullptr ) {
+        DestroyWindow( m_control );
+        m_control = nullptr;
+    }
+
     m_started = false;
 }
 
-void SnowApp::configureEngines( int width, int height )
+bool SnowApp::createControlWindow( std::string * error )
 {
-    (void)width;
-    (void)height;
+    if( m_control != nullptr ) {
+        return true;
+    }
 
+    if( !registerControlClass( m_instance ) ) {
+        if( error ) {
+            *error = "cannot register the control window class";
+        }
+        return false;
+    }
+
+    // A hidden *top level* window, not a message-only one: message-only windows
+    // are excluded from broadcasts such as WM_DISPLAYCHANGE, and the settings
+    // application has to find this window by name.
+    m_control = CreateWindowExW( WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CONTROL_CLASS,
+                                 L"WinSnowControl", WS_POPUP,
+                                 0, 0, 0, 0, nullptr, nullptr, m_instance, nullptr );
+
+    if( m_control == nullptr ) {
+        if( error ) {
+            *error = "cannot create the control window";
+        }
+        return false;
+    }
+
+    return true;
+}
+
+void SnowApp::createLayers()
+{
+    destroyLayers();
+
+    for( const MonitorEntry & entry : enumerateMonitors() ) {
+        if( isIgnored( m_config.ignore_monitors, entry.name, entry.shortName, entry.index ) ) {
+            continue;
+        }
+
+        auto layer = std::make_unique<MonitorLayer>();
+
+        if( !layer->overlay.create( m_instance, entry.work, entry.shortName.c_str() ) ) {
+            continue;   // an unusable monitor must not stop the others
+        }
+
+        layer->name = entry.name;
+        layer->shortName = entry.shortName;
+
+        layer->snow.setSeed( randomSeed() );
+        layer->rain.setSeed( randomSeed() );
+
+        configureLayer( *layer );
+
+        m_layers.push_back( std::move( layer ) );
+    }
+}
+
+void SnowApp::destroyLayers()
+{
+    m_layers.clear();
+}
+
+void SnowApp::refreshMonitors()
+{
+    if( m_animator ) {
+        m_animator->stop();
+    }
+
+    createLayers();
+
+    if( m_animator ) {
+        m_animator->start( 60.0 );
+    }
+}
+
+void SnowApp::configureLayer( MonitorLayer & layer )
+{
     EngineParams snowParams;
     snowParams.maxParticles = m_config.particles;
     snowParams.speed = m_config.speed;
     snowParams.scale = m_config.scale;
     snowParams.patternCount = m_cache.count();
 
-    m_snow.configure( snowParams );
+    layer.snow.configure( snowParams );
 
     RainParams rainParams;
     rainParams.maxParticles = m_config.particles * 2;    // rain reads better when denser
     rainParams.speed = m_config.speed;
 
-    m_rain.configure( rainParams );
+    layer.rain.configure( rainParams );
 }
 
 void SnowApp::applyConfig( const Config & config )
 {
     const bool typeChanged = (config.type != m_config.type);
+    const bool monitorsChanged = (config.ignore_monitors != m_config.ignore_monitors);
 
     m_config = config;
 
-    configureEngines( m_overlay.width(), m_overlay.height() );
+    if( monitorsChanged ) {
+        refreshMonitors();
+        return;
+    }
 
-    if( typeChanged ) {
-        // Switching between snow and rain starts a fresh screen of the new kind
-        // instead of leaving the old particles frozen in place.
-        m_snow.reset();
-        m_rain.reset();
+    // The loop thread reads the engines and the config, so park it first.
+    if( m_animator ) {
+        m_animator->stop();
+    }
+
+    for( auto & layer : m_layers ) {
+        configureLayer( *layer );
+
+        if( typeChanged ) {
+            // Switching between snow and rain starts a fresh screen of the new
+            // kind instead of leaving the old particles frozen in place.
+            layer->snow.reset();
+            layer->rain.reset();
+        }
     }
 
     if( m_animator ) {
-        m_animator->stop();
         m_animator->start( 60.0 );
     }
 }
@@ -158,24 +350,36 @@ std::uint64_t SnowApp::frames() const
     return m_animator ? m_animator->frames() : 0;
 }
 
+int SnowApp::firstWidth() const
+{
+    return m_layers.empty() ? 0 : m_layers.front()->overlay.width();
+}
+
+int SnowApp::firstHeight() const
+{
+    return m_layers.empty() ? 0 : m_layers.front()->overlay.height();
+}
+
 void SnowApp::frame( double dt )
 {
-    const int width = m_overlay.width();
-    const int height = m_overlay.height();
+    for( auto & layer : m_layers ) {
+        const int width = layer->overlay.width();
+        const int height = layer->overlay.height();
 
-    if( width <= 0 || height <= 0 ) {
-        return;
+        if( width <= 0 || height <= 0 ) {
+            continue;
+        }
+
+        if( m_config.type == ParticleType::Rain ) {
+            layer->rain.update( dt, width, height );
+            renderRain( layer->rain, layer->overlay.pixels(), width, height, m_config.color );
+        } else {
+            layer->snow.update( dt, width, height );
+            render( layer->snow, m_cache, layer->overlay.pixels(), width, height, m_config.color );
+        }
+
+        layer->overlay.present();
     }
-
-    if( m_config.type == ParticleType::Rain ) {
-        m_rain.update( dt, width, height );
-        renderRain( m_rain, m_overlay.pixels(), width, height, m_config.color );
-    } else {
-        m_snow.update( dt, width, height );
-        render( m_snow, m_cache, m_overlay.pixels(), width, height, m_config.color );
-    }
-
-    m_overlay.present();
 }
 
 } // namespace wsn

@@ -140,7 +140,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0-2 and step 3.1 done (build side).** Start with step 3.2.
+Progress: **Phase 0-2 and step 3.1-3.2 done (build side).** Start with step 3.3.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -513,12 +513,42 @@ scripts/test-engine-linux.sh -> all native tests passed
 
 **Deferred to Windows:** that the snow actually moves over the desktop.
 
-### Step 3.2 — Multi-monitor
+### ~~Step 3.2 — Multi-monitor~~ DONE (visual check deferred)
 - Enumerate monitors (`EnumDisplayMonitors`), create one overlay per monitor,
   run one engine per monitor (or one engine with per-monitor bounds).
 - Honor `--ignore` monitor list.
 - Verify: under Wine with two virtual monitors (if available) or just confirm
   code path with one monitor.
+
+**Done.** `SnowApp` now holds a `std::vector<std::unique_ptr<MonitorLayer>>`.
+
+- `MonitorEntry { name, shortName, work, index }` comes from
+  `EnumDisplayMonitors` + `GetMonitorInfoW` (`MONITORINFOEXW.szDevice`). Each
+  entry gets its own overlay over its **work area** and its own `Engine` and
+  `RainEngine`, so the density does not depend on how the virtual desktop is
+  arranged.
+- `--ignore` matches case insensitively against the device name
+  (`\.\DISPLAY1`), the short name (`DISPLAY1`) or the zero based index. A
+  monitor whose overlay cannot be created is skipped without stopping the
+  others.
+- `WM_DISPLAYCHANGE` rebuilds the overlays: the message loop calls
+  `refreshMonitors()`, which stops the loop thread, recreates the layers and
+  restarts it. `applyConfig()` parks the loop thread the same way before it
+  touches the engines.
+- A hidden **top level** control window (`WinSnowControl`) is created: message
+  only windows are excluded from broadcasts, and the settings application will
+  find this window by name in step 3.3.
+- The control window, not an overlay, is now the message target in `main`, so
+  the app keeps working when every monitor is ignored.
+
+Verify (build side, passing):
+
+```
+scripts/build-snow.sh -> wsnow.exe (1734690 bytes)
+```
+
+**Deferred to Windows:** the actual multi-monitor layout, and that
+`WM_DISPLAYCHANGE` recreates the right number of overlays.
 
 ### Step 3.3 — Config file + reload IPC
 - `wsnow.exe` reads `%APPDATA%\WinSnow\config.ini` at start.

@@ -30,13 +30,24 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace wsn {
 
-/// Owns one overlay, the sprite cache, the simulation and the frame loop.
+/// One monitor: its overlay window and the simulation that runs on it.
 ///
-/// Everything the application needs to snow lives here so the entry point stays
-/// a thin shell: parse the command line, start the app, pump messages, stop.
+/// Each monitor gets its own engine so the flake density does not depend on how
+/// the virtual desktop is arranged, and so a monitor can be skipped entirely.
+struct MonitorLayer
+{
+    Overlay      overlay;
+    Engine       snow;
+    RainEngine   rain;
+    std::string  name;          ///< "\\.\DISPLAY1"
+    std::string  shortName;     ///< "DISPLAY1"
+};
+
+/// Owns the overlays, the sprite cache, the simulations and the frame loop.
 class SnowApp
 {
 public:
@@ -46,38 +57,51 @@ public:
     SnowApp( const SnowApp & ) = delete;
     SnowApp & operator=( const SnowApp & ) = delete;
 
-    /// Creates the overlay, loads the sprites from the executable's resources
-    /// and starts the animation loop. `error` gets a readable message on
-    /// failure.
+    /// Creates the control window, one overlay per monitor and starts the
+    /// animation loop. `error` gets a readable message on failure.
     bool start( HINSTANCE instance, const Config & config, std::string * error = nullptr );
 
-    /// Stops the loop and destroys the window. Safe to call twice.
+    /// Stops the loop and destroys every window. Safe to call twice.
     void stop();
 
     /// Applies a new configuration to the running simulation.
     void applyConfig( const Config & config );
 
+    /// Re-enumerates the monitors; used on WM_DISPLAYCHANGE.
+    void refreshMonitors();
+
     const Config & config() const { return m_config; }
 
-    const Overlay & overlay() const { return m_overlay; }
+    /// Hidden top level window that receives broadcast messages and can be
+    /// found by the settings application.
+    HWND messageWindow() const { return m_control; }
+
+    std::size_t layerCount() const { return m_layers.size(); }
 
     /// Number of flake patterns loaded from the executable's resources.
     int patternCount() const { return m_cache.count(); }
 
+    /// Area covered on the first monitor; for the log line.
+    int firstWidth() const;
+    int firstHeight() const;
+
     std::uint64_t frames() const;
 
 private:
-    void frame( double dt );
-    void configureEngines( int width, int height );
+    bool createControlWindow( std::string * error );
+    void createLayers();
+    void destroyLayers();
 
-    HINSTANCE                 m_instance{nullptr};
-    Config                    m_config;
-    SpriteCache               m_cache;
-    Engine                    m_snow;
-    RainEngine                m_rain;
-    Overlay                   m_overlay;
-    std::unique_ptr<Animator> m_animator;
-    bool                      m_started{false};
+    void configureLayer( MonitorLayer & layer );
+    void frame( double dt );
+
+    HINSTANCE                                  m_instance{nullptr};
+    Config                                     m_config;
+    SpriteCache                                m_cache;
+    std::vector<std::unique_ptr<MonitorLayer>> m_layers;
+    std::unique_ptr<Animator>                  m_animator;
+    HWND                                       m_control{nullptr};
+    bool                                       m_started{false};
 };
 
 } // namespace wsn

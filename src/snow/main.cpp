@@ -88,10 +88,14 @@ int main( int argc, char ** argv )
         return 1;
     }
 
-    logMessage( "overlay %dx%d, %d flake patterns, animation started",
-                app.overlay().width(), app.overlay().height(), app.patternCount() );
+    logMessage( "%zu monitor(s) covered, first one %dx%d, %d flake patterns, animation started",
+                app.layerCount(), app.firstWidth(), app.firstHeight(), app.patternCount() );
 
-    const HWND messageWindow = app.overlay().window();
+    if( app.layerCount() == 0 ) {
+        logMessage( "no monitor left to draw on (every monitor is ignored)" );
+    }
+
+    const HWND messageWindow = app.messageWindow();
 
     if( overrides.quit_after_ms ) {
         SetTimer( messageWindow, TIMER_QUIT, static_cast<UINT>( *overrides.quit_after_ms ), nullptr );
@@ -132,6 +136,12 @@ int main( int argc, char ** argv )
 
             if( message.hwnd == messageWindow && message.message == WM_TIMER && message.wParam == TIMER_QUIT ) {
                 PostQuitMessage( 0 );
+                continue;
+            }
+
+            if( message.message == WM_DISPLAYCHANGE ) {
+                logMessage( "display configuration changed, rebuilding the overlays" );
+                app.refreshMonitors();
                 continue;
             }
 
