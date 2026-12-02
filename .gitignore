@@ -1,0 +1,21 @@
+# Build output
+/build-win32/
+/build-native/
+/dist/
+*.o
+*.obj
+*.exe
+*.dll
+*.a
+*.zip
+*.sha256
+
+# Editor/OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Wine
+*.log

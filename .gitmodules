@@ -1,0 +1,3 @@
+[submodule "extern/cpputils"]
+	path = extern/cpputils
+	url = https://github.com/majorkingleo/cpputils.git
