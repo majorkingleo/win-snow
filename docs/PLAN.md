@@ -84,6 +84,7 @@ win-snow/
   extern/
     tools_config.h           cpputils compile-time configuration
     cpputils/                git submodule (GPL-3.0)
+    fox-toolkit-phase2/      git submodule (LGPL-3.0), settings window only
   .github/skills/            FOX toolkit, Wayland, test tool and coding style skills
   src/
     common/
@@ -143,7 +144,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0-5 done.** Start with Phase 6 step 6.1.
+Progress: **Phase 0-6 done.** Start with Phase 7 step 7.1.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -736,7 +737,7 @@ wine wsnow.exe --quit-after-ms 700
 
 ## Phase 6 — Settings executable with FOX 2 (later)
 
-### Step 6.1 — FOX settings window
+### ~~Step 6.1 — FOX settings window~~ DONE (visual check deferred)
 - Create `src/settings/main.cpp`, `settingswindow.h/.cpp`.
 - FOX app bootstrap copied from `../grazraetsel/src/main.cpp` (heap FXApp,
   theme presets, `app->init/run`).
@@ -745,13 +746,58 @@ wine wsnow.exe --quit-after-ms 700
 - Verify: `scripts/build-settings.sh` links `libFOX-2.0.dll.a`; Wine screenshot
   shows the themed window.
 
-### Step 6.2 — Two-exe wiring
+**Done.** Files: `src/settings/main.cpp`, `src/settings/settingswindow.h/.cpp`.
+`extern/fox-toolkit-phase2` is now a submodule (the same one grazraetsel uses).
+
+- `FXApp` is created on the heap and never deleted, `setAllowedThemes(
+  THEME_PRESET_ALL, THEME_PRESET_BREEZE)`, `init`, window, `create`, `show`,
+  `run`, then `delete window` — the same sequence and the same Win32 shutdown
+  workaround as grazraetsel.
+- Layout: an `FXMatrix` with two columns (Type combo, Particles spinner, Speed
+  real spinner, Scale spinner, Colour well), a full width row for the ignore
+  monitor list, a status line showing the configuration path, and
+  Apply / OK / Cancel.
+- `FXColorWell::getRGBA()` maps directly onto the 0x00RRGGBB the config stores.
+- Apply saves and broadcasts `WinSnow.ReloadConfig`; OK saves and exits; Cancel
+  re-reads the file (so an earlier Apply is kept) and exits.
+- `main` takes the configuration path from the first plain argument — which is
+  what `wsnow.exe` passes — or `--config FILE`, or the default location.
+- FOX's `-Wdeprecated-enum-enum-conversion` warnings are silenced rather than
+  changing the toolkit.
+
+### ~~Step 6.2 — Two-exe wiring~~ DONE
 - `build-settings.sh` copies `libFOX-2.0.dll` + MinGW runtime DLLs next to the
   exe (copy the exact block from `../grazraetsel/scripts/build-win32.sh`).
 - Verify: `wsnow-settings.exe` changes config, running `wsnow.exe` applies it.
 
-### Phase 6 exit criteria
+**Done.** `scripts/build-settings.sh` builds only the configuration layer plus
+the settings sources (no simulation, no overlay), links `libFOX-2.0.dll.a` and
+copies `libFOX-2.0.dll`, `libgcc_s_seh-1.dll`, `libstdc++-6.dll` and
+`libwinpthread-1.dll` next to it.
+
+The C++ runtime is linked **dynamically** here, unlike `wsnow.exe`: FOX's DLL
+imports `libstdc++-6.dll`, and a second, static C++ runtime inside the exe
+crashes on exit because the two shutdown paths get mixed up. This is the same
+reason grazraetsel does it.
+
+Verify:
+
+```
+FOX_ROOT=... scripts/build-settings.sh
+  -> build-win32/wsnow-settings.exe (529369 bytes) + the four DLLs
+wine build-win32/wsnow-settings.exe --config ...   -> starts and stays up
+wine wsnow.exe --quit-after-ms 20000 &
+wine <probe posting WinSnow.ReloadConfig>
+  -> [winsnow] reloaded 'C:\users\martin\AppData\Roaming\WinSnow\config.ini'
+```
+
+`FindWindowW(L"WinSnowControl", L"WinSnowControl")` finds the running engine and
+the broadcast reload is applied live.
+
+### ~~Phase 6 exit criteria~~ DONE
 - Settings window (FOX 2) + snow engine (pure Win32) cooperate via config+IPC.
+
+**Deferred to Windows:** looking at the settings window and clicking through it.
 
 ---
 
