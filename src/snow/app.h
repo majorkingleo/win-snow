@@ -79,6 +79,11 @@ public:
     /// Triggered by `reloadConfigMessage()` from the settings application.
     void reloadConfig();
 
+    /// Suspends the frame callback; the loop thread keeps waiting. Used for the
+    /// session lock, power suspend and the tray menu.
+    void setPaused( bool paused );
+    bool paused() const;
+
     const Config & config() const { return m_config; }
 
     /// Hidden top level window that receives broadcast messages and can be

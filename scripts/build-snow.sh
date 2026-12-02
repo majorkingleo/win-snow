@@ -74,8 +74,9 @@ PROJECT_SOURCES=(
 # gdiplus: anti-aliased sprite pre-render (phase 4)
 # msimg32: AlphaBlend, still used by some GDI paths
 # dwmapi/winmm: DwmFlush pacing and timeBeginPeriod
+# wtsapi32: session lock/unlock notifications (pause while locked)
 # shell32/comctl32: tray icon and file paths (phase 5)
-LIBS=(-lgdi32 -lgdiplus -lmsimg32 -ldwmapi -lwinmm -lshell32 -luser32 -lcomctl32 -lole32)
+LIBS=(-lgdi32 -lgdiplus -lmsimg32 -ldwmapi -lwinmm -lwtsapi32 -lshell32 -luser32 -lcomctl32 -lole32)
 
 # No FOX DLL here, so the C++ runtime can be linked in: wsnow.exe is a single
 # self-contained file with no MinGW DLLs next to it.

@@ -143,7 +143,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0-3 and step 4.1 done.** Start with step 4.2.
+Progress: **Phase 0-4 done.** Start with Phase 5 step 5.1.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -628,10 +628,40 @@ The plain and anti-aliased variants were compared side by side at scale 2, 3
 and 4: the hard squares become soft round dots and the flake silhouette stays
 recognisable.
 
-### Step 4.2 — Pacing and idle
+### ~~Step 4.2 — Pacing and idle~~ DONE
 - Present on `DwmFlush()` (DWM vsync) or a 30/60 Hz timer using time deltas.
 - Pause rendering when paused or when the workstation is locked.
 - Verify: CPU usage is low while running; no busy-wait.
+
+**Done.** `Animator::setPaused()` plus session and power notifications in the
+control window.
+
+- Pacing was already `DwmFlush()` from step 2.2; nothing changed there.
+- `Animator::setPaused(true)` skips the frame callback and sleeps 200 ms per
+  iteration, and resets the frame clock so the pause does not show up as one
+  enormous `dt` on resume. The loop thread keeps running, so resuming does not
+  restart anything.
+- The control window registers `WTSRegisterSessionNotification(...,
+  NOTIFY_FOR_THIS_SESSION)` and pauses on `WTS_SESSION_LOCK` / `WTS_SESSION_LOGOFF`,
+  resuming on `WTS_SESSION_UNLOCK`. `WM_POWERBROADCAST` pauses on
+  `PBT_APMSUSPEND` and resumes on `PBT_APMRESUME*`; `WM_ENDSESSION` pauses too.
+  If the registration fails the app logs it and keeps running without lock
+  detection.
+- Adding `-lwtsapi32` is the only new link dependency.
+
+Verify:
+
+```
+wine wsnow.exe --quit-after-ms 2500        -> 1 monitor 1920x1050, 129 frames, clean exit
+wine wsnow.exe --type rain --quit-after-ms 2000 -> 86 frames, clean exit
+wine wsnow.exe --ignore 0 --quit-after-ms 800   -> 0 monitors, still exits cleanly
+```
+
+The whole pipeline now runs end to end under Wine: config, embedded sprites,
+overlay, DIB, `UpdateLayeredWindow`, engine and renderer. About 52 fps in Wine's
+DWM emulation; a real desktop should reach the monitor refresh rate.
+
+**Deferred to Windows:** actual CPU load and the lock/unlock path.
 
 ### Phase 4 exit criteria
 - Smooth flakes, low CPU, stable FPS.

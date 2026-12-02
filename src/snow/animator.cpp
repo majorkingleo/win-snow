@@ -72,6 +72,11 @@ void Animator::start( double targetFps )
     m_thread = std::thread( [this, targetFps]() { run( targetFps ); } );
 }
 
+void Animator::setPaused( bool paused )
+{
+    m_paused.store( paused );
+}
+
 void Animator::stop()
 {
     if( !m_thread.joinable() ) {
@@ -112,6 +117,14 @@ void Animator::run( double targetFps )
         // squashed so nothing teleports on screen.
         if( dt > 0.25 ) {
             dt = 0.25;
+        }
+
+        if( m_paused.load() ) {
+            // Nothing to draw: sleep long enough to be invisible in a CPU
+            // profile, and do not let the pause accumulate into the next dt.
+            Sleep( 200 );
+            QueryPerformanceCounter( &previous );
+            continue;
         }
 
         if( m_callback ) {

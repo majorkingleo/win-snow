@@ -23,6 +23,8 @@
 #include "renderer.h"
 #include "sprite_gdiplus.h"
 
+#include <wtsapi32.h>
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -150,9 +152,42 @@ LRESULT CALLBACK controlWindowProc( HWND window, UINT message, WPARAM wparam, LP
 {
     auto * app = reinterpret_cast<SnowApp *>( GetWindowLongPtrW( window, GWLP_USERDATA ) );
 
-    if( app != nullptr && message != 0 && message == reloadConfigMessage() ) {
+    if( app == nullptr ) {
+        return DefWindowProcW( window, message, wparam, lparam );
+    }
+
+    if( message != 0 && message == reloadConfigMessage() ) {
         app->reloadConfig();
         return 0;
+    }
+
+    switch( message ) {
+        case WM_WTSSESSION_CHANGE:
+            // A locked or disconnected session cannot show anything, so the
+            // loop is parked instead of rendering into an invisible window.
+            if( wparam == WTS_SESSION_LOCK || wparam == WTS_SESSION_LOGOFF ) {
+                logMessage( "session locked, pausing" );
+                app->setPaused( true );
+            } else if( wparam == WTS_SESSION_UNLOCK ) {
+                logMessage( "session unlocked, resuming" );
+                app->setPaused( false );
+            }
+            return 0;
+
+        case WM_POWERBROADCAST:
+            if( wparam == PBT_APMSUSPEND ) {
+                app->setPaused( true );
+            } else if( wparam == PBT_APMRESUMEAUTOMATIC || wparam == PBT_APMRESUMESUSPEND ) {
+                app->setPaused( false );
+            }
+            return 0;
+
+        case WM_ENDSESSION:
+            app->setPaused( true );
+            return 0;
+
+        default:
+            break;
     }
 
     return DefWindowProcW( window, message, wparam, lparam );
@@ -244,6 +279,7 @@ void SnowApp::stop()
     destroyLayers();
 
     if( m_control != nullptr ) {
+        WTSUnRegisterSessionNotification( m_control );
         DestroyWindow( m_control );
         m_control = nullptr;
     }
@@ -281,7 +317,26 @@ bool SnowApp::createControlWindow( std::string * error )
     // The window procedure uses this to reach the application.
     SetWindowLongPtrW( m_control, GWLP_USERDATA, reinterpret_cast<LONG_PTR>( this ) );
 
+    // Ask for the session lock/unlock notifications; without them the app would
+    // keep drawing into a locked session.
+    if( WTSRegisterSessionNotification( m_control, NOTIFY_FOR_THIS_SESSION ) == FALSE ) {
+        logMessage( "session notifications unavailable (%lu), lock detection is off",
+                    static_cast<unsigned long>( GetLastError() ) );
+    }
+
     return true;
+}
+
+void SnowApp::setPaused( bool paused )
+{
+    if( m_animator ) {
+        m_animator->setPaused( paused );
+    }
+}
+
+bool SnowApp::paused() const
+{
+    return m_animator ? m_animator->paused() : false;
 }
 
 void SnowApp::reloadConfig()

@@ -55,6 +55,12 @@ public:
 
     bool running() const { return m_running.load(); }
 
+    /// Stops calling the frame callback without ending the loop; used when the
+    /// session is locked or the user paused the animation. The loop keeps
+    /// waiting, so resuming does not need to restart the thread.
+    void setPaused( bool paused );
+    bool paused() const { return m_paused.load(); }
+
     std::uint64_t frames() const { return m_frames.load(); }
 
 private:
@@ -64,6 +70,7 @@ private:
     std::thread              m_thread;
     std::atomic<bool>        m_stop{false};
     std::atomic<bool>        m_running{false};
+    std::atomic<bool>        m_paused{false};
     std::atomic<std::uint64_t> m_frames{0};
 };
 
