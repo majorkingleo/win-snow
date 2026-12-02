@@ -23,7 +23,10 @@
 #include "renderer.h"
 #include "sprite_gdiplus.h"
 
+#include <shellapi.h>
 #include <wtsapi32.h>
+
+#include <filesystem>
 
 #include <algorithm>
 #include <cctype>
@@ -486,7 +489,63 @@ bool SnowApp::paused() const
 
 void SnowApp::requestSettings()
 {
-    logMessage( "the settings application is not available yet" );
+    namespace fs = std::filesystem;
+
+    // The settings application lives next to this executable so the zipped
+    // build directory stays self-contained.
+    std::vector<wchar_t> module( MAX_PATH );
+    DWORD length = GetModuleFileNameW( nullptr, module.data(), static_cast<DWORD>( module.size() ) );
+
+    while( length == module.size() ) {
+        module.resize( module.size() * 2 );
+        length = GetModuleFileNameW( nullptr, module.data(), static_cast<DWORD>( module.size() ) );
+    }
+
+    if( length == 0 ) {
+        logMessage( "cannot locate the application directory" );
+        return;
+    }
+
+    const fs::path applicationPath( std::wstring( module.data(), length ) );
+    const fs::path directory = applicationPath.parent_path();
+    const fs::path settingsPath = directory / L"wsnow-settings.exe";
+
+    std::error_code ignored;
+
+    if( fs::exists( settingsPath, ignored ) ) {
+        const std::wstring arguments = L"\"" + fs::path( m_configPath ).wstring() + L"\"";
+        const std::wstring workingDirectory = directory.wstring();
+
+        logMessage( "launching '%s'", settingsPath.string().c_str() );
+
+        const HINSTANCE result = ShellExecuteW( nullptr, L"open", settingsPath.c_str(),
+                                                arguments.c_str(), workingDirectory.c_str(),
+                                                SW_SHOWNORMAL );
+
+        if( reinterpret_cast<INT_PTR>( result ) > 32 ) {
+            return;
+        }
+
+        logMessage( "cannot launch the settings application (%lld)",
+                    static_cast<long long>( reinterpret_cast<INT_PTR>( result ) ) );
+    } else {
+        logMessage( "'%s' not found, opening the configuration instead",
+                    settingsPath.string().c_str() );
+    }
+
+    // No settings application: let the user edit the INI file itself.
+    if( !m_configPath.empty() && fs::exists( m_configPath, ignored ) ) {
+        const HINSTANCE result = ShellExecuteW( nullptr, L"edit",
+                                                fs::path( m_configPath ).wstring().c_str(),
+                                                nullptr, nullptr, SW_SHOWNORMAL );
+
+        if( reinterpret_cast<INT_PTR>( result ) > 32 ) {
+            return;
+        }
+    }
+
+    // Last resort: show where the file lives.
+    ShellExecuteW( nullptr, L"open", directory.c_str(), nullptr, nullptr, SW_SHOWNORMAL );
 }
 
 void SnowApp::reloadConfig()

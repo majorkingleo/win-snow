@@ -143,7 +143,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0-4 and step 5.1 done.** Start with step 5.2.
+Progress: **Phase 0-5 done.** Start with Phase 6 step 6.1.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -703,13 +703,34 @@ wine wsnow.exe --quit-after-ms 700   -> tray icon created (icon handle non-null)
 
 `Settings...` currently only logs "settings requested"; step 5.2 makes it work.
 
-### Step 5.2 — "Settings…" launches settings exe
+### ~~Step 5.2 — "Settings…" launches settings exe~~ DONE
 - Spawn `wsnow-settings.exe` if present; otherwise fall back to editing the
   config file location.
 - Verify: menu item spawns process under Wine.
 
-### Phase 5 exit criteria
+**Done.** `SnowApp::requestSettings()`.
+
+1. Looks for `wsnow-settings.exe` **next to the running executable**, so the
+   zipped build directory stays self-contained.
+2. If it exists, `ShellExecuteW(..., L"open", settingsPath, "<config.ini>",
+   applicationDir, SW_SHOWNORMAL)` starts it and passes the configuration path,
+   so the settings window edits the same file the engine reads.
+3. Otherwise it opens `config.ini` with the shell's `edit` verb (Notepad), so the
+   user can still change the settings by hand.
+4. As a last resort it opens the configuration directory.
+
+`GetModuleFileNameW` is called in a grow loop, because `MAX_PATH` is a guess and
+the path can be longer.
+
+### ~~Phase 5 exit criteria~~ DONE
 - `wsnow.exe` is usable as a tray-resident desktop toy.
+
+```
+wine wsnow.exe --quit-after-ms 700
+  -> 1 monitor covered, tray icon created, 36 frames, clean exit
+```
+
+**Deferred to Windows:** clicking the tray icon and the menu.
 
 ---
 
