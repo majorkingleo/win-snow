@@ -107,6 +107,7 @@ win-snow/
       app.h/.cpp             SnowApp: overlay + sprites + simulation + loop
       flake_resources.h/.cpp embedded XPM resources -> sprite cache
       logging.h/.cpp         stderr + OutputDebugString log
+      sprite_gdiplus.h/.cpp  GDI+ anti-aliased sprite pre-render
       main.cpp               process entry, message loop
       tray.h/.cpp            tray icon: pause/resume/settings/quit
       main.cpp               message loop + timers + IPC
@@ -142,7 +143,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0-2 and Phase 3 done (build side).** Start with Phase 4 step 4.1.
+Progress: **Phase 0-3 and step 4.1 done.** Start with step 4.2.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -587,11 +588,45 @@ Verify (build side, passing): `scripts/build-snow.sh` -> wsnow.exe.
 
 ## Phase 4 — Smooth GDI+ sprites and performance
 
-### Step 4.1 — Anti-aliased sprite pre-render
+### ~~Step 4.1 — Anti-aliased sprite pre-render~~ DONE
 - Pre-render each `(flake id, scale, color)` sprite **once** with GDI+ into a
   small premultiplied ARGB bitmap (anti-aliased edges), then cache.
 - Per-frame cost stays a sprite blit, not GDI+ per flake.
 - Verify: sprites look smooth in a Wine screenshot (compare hard-edged vs AA).
+
+**Done.** Files: `src/snow/sprite_gdiplus.h/.cpp`; `SpriteCache` gained a
+pluggable `SpriteRenderer`.
+
+- `SpriteCache::setRenderer()` installs the GDI+ renderer in the Win32 build.
+  The platform independent fallback (nearest neighbour + tint) stays, so the
+  native tests and a machine without GDI+ still work.
+- `renderSpriteGdiPlus()` draws every set pattern pixel as a small filled
+  circle on a top-down 32 bpp DIB with `SmoothingModeAntiAlias` and
+  `PixelOffsetModeHalf`. Diameter is `scale * 1.3`: at 1.1 the dots only touched
+  and the flake fell apart into separate dots at scale 3; at 1.3 the shape stays
+  connected while the outer edge stays soft.
+- The GDI+ session lives in a function-local static (`GdiplusStartup` once,
+  `GdiplusShutdown` at exit), the same pattern FOX uses.
+- GDI+ leaves premultiplied values in the DIB, but the ABI does not guarantee
+  it, so `normalisePremultiplied()` fixes up any pixel whose colour exceeds its
+  alpha. On a correct GDI+ it is a no-op.
+- `applyConfig()` calls `SpriteCache::clearRendered()` when the colour changes,
+  so trying colours does not grow the cache.
+- New debug hook `--dump-sprites DIR` renders every `(pattern, scale)` as PPM
+  and exits before any window is created, so the anti-aliasing can be inspected
+  without a desktop.
+
+Verify:
+
+```
+scripts/build-snow.sh                                  -> wsnow.exe (1759548 bytes)
+wine wsnow.exe --dump-sprites DIR                      -> 56 PPM files, 7 patterns
+objdump -p wsnow.exe                                   -> adds gdiplus.dll (ships with Windows)
+```
+
+The plain and anti-aliased variants were compared side by side at scale 2, 3
+and 4: the hard squares become soft round dots and the flake silhouette stays
+recognisable.
 
 ### Step 4.2 — Pacing and idle
 - Present on `DwmFlush()` (DWM vsync) or a 30/60 Hz timer using time deltas.

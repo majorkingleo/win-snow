@@ -19,16 +19,84 @@
 // wsnow.exe entry point: command line, configuration, message pump.
 #include "app.h"
 #include "config.h"
+#include "flake.h"
+#include "flake_resources.h"
 #include "logging.h"
+#include "sprite_gdiplus.h"
 
 #include <windows.h>
 
+#include <cstdio>
 #include <string>
+#include <vector>
 
 namespace {
 
 constexpr UINT_PTR TIMER_QUIT = 1;
 constexpr double STATS_INTERVAL_SECONDS = 5.0;
+
+/// Writes every sprite of the executable as a binary PPM so the anti-aliasing
+/// can be looked at without a desktop. Used while bringing up phase 4.
+int dumpSprites( HINSTANCE instance, const std::string & directory )
+{
+    wsn::SpriteCache cache;
+    std::string error;
+
+    if( !wsn::loadFlakesFromResources( instance, cache, &error ) ) {
+        wsn::logMessage( "cannot load the flake resources: %s", error.c_str() );
+        return 1;
+    }
+
+    if( wsn::initGdiPlus() ) {
+        cache.setRenderer( wsn::renderSpriteGdiPlus );
+    }
+
+    int written = 0;
+
+    for( int id = 0; id < cache.count(); ++id ) {
+        const wsn::Sprite & pattern = cache.pattern( id );
+        std::printf( "flake%d: %dx%d\n", id, pattern.width, pattern.height );
+
+        for( int scale = 1; scale <= 4; ++scale ) {
+            // Nearest neighbour for comparison next to the anti-aliased one.
+            for( int variant = 0; variant < 2; ++variant ) {
+                const wsn::Sprite sprite = (variant == 0)
+                    ? wsn::tintSprite( wsn::scaleSprite( pattern, scale ), 0xFFFFFF )
+                    : cache.get( id, scale, 0xFFFFFF );
+
+                const std::string path = directory + "/flake" + std::to_string( id )
+                                       + "-s" + std::to_string( scale )
+                                       + (variant == 0 ? "-plain" : "-aa") + ".ppm";
+
+                std::FILE * file = std::fopen( path.c_str(), "wb" );
+
+                if( file == nullptr ) {
+                    wsn::logMessage( "cannot write '%s'", path.c_str() );
+                    return 1;
+                }
+
+                std::fprintf( file, "P6\n%d %d\n255\n", sprite.width, sprite.height );
+
+                for( const std::uint32_t pixel : sprite.pixels ) {
+                    const std::uint32_t alpha = (pixel >> 24) & 0xFF;
+                    unsigned char rgb[3] = {
+                        static_cast<unsigned char>( ((pixel >> 16) & 0xFF) + 40 * (255 - alpha) / 255 ),
+                        static_cast<unsigned char>( ((pixel >>  8) & 0xFF) + 24 * (255 - alpha) / 255 ),
+                        static_cast<unsigned char>( ( pixel        & 0xFF) + 56 * (255 - alpha) / 255 ),
+                    };
+                    std::fwrite( rgb, 1, 3, file );
+                }
+
+                std::fclose( file );
+                ++written;
+            }
+        }
+    }
+
+    std::printf( "wrote %d sprite images to %s\n", written, directory.c_str() );
+
+    return 0;
+}
 
 } // namespace
 
@@ -59,6 +127,10 @@ int main( int argc, char ** argv )
     wsn::enablePerMonitorDpi();
 
     const HINSTANCE instance = GetModuleHandleW( nullptr );
+
+    if( overrides.dump_sprites ) {
+        return dumpSprites( instance, *overrides.dump_sprites );
+    }
 
     wsn::SnowApp app;
     std::string error;

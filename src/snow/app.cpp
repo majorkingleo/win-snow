@@ -21,6 +21,7 @@
 #include "flake_resources.h"
 #include "logging.h"
 #include "renderer.h"
+#include "sprite_gdiplus.h"
 
 #include <algorithm>
 #include <cctype>
@@ -213,6 +214,12 @@ bool SnowApp::start( HINSTANCE instance, const Config & config,
         return false;
     }
 
+    // Anti-aliased sprites are pre-rendered once per (pattern, scale, colour);
+    // without GDI+ the cache falls back to its own nearest neighbour renderer.
+    if( initGdiPlus() ) {
+        m_cache.setRenderer( renderSpriteGdiPlus );
+    }
+
     if( !createControlWindow( error ) ) {
         return false;
     }
@@ -365,8 +372,14 @@ void SnowApp::applyConfig( const Config & config )
 {
     const bool typeChanged = (config.type != m_config.type);
     const bool monitorsChanged = (config.ignore_monitors != m_config.ignore_monitors);
+    const bool colorChanged = (config.color != m_config.color);
 
     m_config = config;
+
+    if( colorChanged ) {
+        // The old colour's sprites will never be asked for again.
+        m_cache.clearRendered();
+    }
 
     if( monitorsChanged ) {
         refreshMonitors();

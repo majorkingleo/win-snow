@@ -541,6 +541,17 @@ bool SpriteCache::load( const std::string & directory, std::string * error )
     return true;
 }
 
+void SpriteCache::setRenderer( SpriteRenderer renderer )
+{
+    m_renderer = std::move( renderer );
+    m_cache.clear();
+}
+
+void SpriteCache::clearRendered()
+{
+    m_cache.clear();
+}
+
 void SpriteCache::setPatterns( std::vector<Sprite> patterns )
 {
     m_patterns = std::move( patterns );
@@ -589,7 +600,14 @@ const Sprite & SpriteCache::get( int id, int scale, std::uint32_t color )
     }
 
     const Sprite & raw = m_patterns[static_cast<std::size_t>( safeId )];
-    Sprite rendered = tintSprite( scaleSprite( raw, safeScale ), key.color );
+
+    Sprite rendered = m_renderer ? m_renderer( raw, safeScale, key.color )
+                                 : tintSprite( scaleSprite( raw, safeScale ), key.color );
+
+    if( rendered.empty() ) {
+        // A failing renderer must not leave a hole on screen.
+        rendered = tintSprite( scaleSprite( raw, safeScale ), key.color );
+    }
 
     const auto inserted = m_cache.emplace( key, std::move( rendered ) );
     return inserted.first->second;

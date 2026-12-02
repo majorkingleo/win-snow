@@ -65,6 +65,7 @@ PROJECT_SOURCES=(
   "$ROOT/src/snow/animator.cpp"
   "$ROOT/src/snow/overlay.cpp"
   "$ROOT/src/snow/logging.cpp"
+  "$ROOT/src/snow/sprite_gdiplus.cpp"
   "$ROOT/src/snow/flake_resources.cpp"
   "$ROOT/src/snow/app.cpp"
   "$ROOT/src/snow/main.cpp"

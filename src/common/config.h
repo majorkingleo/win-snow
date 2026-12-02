@@ -62,6 +62,9 @@ struct ConfigOverrides
     /// Test hook: quit after this many milliseconds. Used by the smoke test.
     std::optional<int>                      quit_after_ms;
 
+    /// Debug hook: write the rendered sprites as PPM files and exit.
+    std::optional<std::string>              dump_sprites;
+
     bool empty() const;
 };
 

@@ -19,6 +19,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -68,6 +69,20 @@ public:
     /// or any file fails to parse.
     bool load( const std::string & directory, std::string * error = nullptr );
 
+    /// Builds a tinted, scaled sprite from a raw pattern. The Win32 build
+    /// installs a GDI+ renderer so the edges are anti-aliased; without one the
+    /// cache falls back to nearest neighbour scaling plus a tint.
+    using SpriteRenderer = std::function<Sprite( const Sprite & pattern, int scale, std::uint32_t color )>;
+
+    void setRenderer( SpriteRenderer renderer );
+
+    /// Drops the rendered sprites but keeps the patterns; used when the colour
+    /// changes so the cache does not grow with every setting the user tries.
+    void clearRendered();
+
+    /// True when a custom renderer is installed.
+    bool hasRenderer() const { return static_cast<bool>( m_renderer ); }
+
     /// Tinted and scaled sprite; built on first request, then cached.
     const Sprite & get( int id, int scale, std::uint32_t color );
 
@@ -103,6 +118,7 @@ private:
         }
     };
 
+    SpriteRenderer           m_renderer;
     std::vector<Sprite>      m_patterns;
     std::map<Key, Sprite>    m_cache;
     Sprite                   m_empty;

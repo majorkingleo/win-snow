@@ -303,6 +303,7 @@ void printUsage( const char * program )
         << "  --ignore A,B            monitor names to skip, comma separated\n"
         << "  --config FILE           use FILE instead of the default config\n"
         << "  --quit-after-ms N       quit after N milliseconds (test hook)\n"
+        << "  --dump-sprites DIR      write the rendered sprites as PPM and exit\n"
         << "  -h, --help              show this page\n";
 }
 
@@ -367,7 +368,7 @@ bool parseArgs( int argc, char ** argv, ConfigOverrides & overrides )
         const bool known = option == "--type"    || option == "--particles" ||
                            option == "--speed"   || option == "--scale"     ||
                            option == "--color"   || option == "--ignore"    ||
-                           option == "--quit-after-ms";
+                           option == "--quit-after-ms" || option == "--dump-sprites";
 
         if( !known ) {
             std::cerr << "error: unknown option '" << option << "'" << std::endl;
@@ -438,6 +439,11 @@ bool parseArgs( int argc, char ** argv, ConfigOverrides & overrides )
             }
 
             overrides.color = color;
+            continue;
+        }
+
+        if( option == "--dump-sprites" ) {
+            overrides.dump_sprites = value;
             continue;
         }
 
