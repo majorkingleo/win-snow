@@ -98,6 +98,7 @@ win-snow/
       engine.h/.cpp          snow simulation: positions, speeds, spawning
       engine_test.cpp        native tests for the simulation
       renderer.h/.cpp        ARGB DIB blitting (premultiplied)
+      renderer_test.cpp      native tests for the blitter
       overlay.h/.cpp         one Win32 layered window per monitor
       tray.h/.cpp            tray icon: pause/resume/settings/quit
       main.cpp               message loop + timers + IPC
@@ -133,7 +134,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0 done, Phase 1 steps 1.1-1.3 done.** Start with step 1.4.
+Progress: **Phase 0 done, Phase 1 steps 1.1-1.4 done.** Start with step 1.5.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -291,7 +292,7 @@ the count never exceeds the limit, every flake stays inside the area on every
 frame, speeds stay within their bounds, the same seed reproduces the same
 result, and 60 fps and 30 fps fill the screen equally fast.
 
-### Step 1.4 — Software render to ARGB buffer
+### ~~Step 1.4 — Software render to ARGB buffer~~ DONE
 - Create `src/snow/renderer.h/.cpp`:
   - `void clear(uint32_t* buf, size_t pixels);`
   - `void blitSprite(uint32_t* buf, int bufW, int bufH, const Sprite&, int x, int y);`
@@ -299,6 +300,28 @@ result, and 60 fps and 30 fps fill the screen equally fast.
 - Buffer format: **premultiplied ARGB** (transparent = `0x00000000`).
 - Verify: native test renders one frame into a small buffer and checks the
   transparent background and a few opaque sprite pixels.
+
+**Done.** Files: `src/snow/renderer.h/.cpp`, `src/snow/renderer_test.cpp`.
+
+- `clear()` memsets the buffer to 0, so a fully transparent pixel is 0 and the
+  DIB can be handed to `UpdateLayeredWindow` as-is.
+- `blitSprite()` clips the sprite rectangle once (not per pixel) and composites
+  with premultiplied source-over (`src + dst * (1 - srcAlpha)`). Because both
+  sides are premultiplied, one multiply per channel is enough and the result
+  stays premultiplied.
+- `depthFactor(z)` fades far flakes: 255 in front down to >= 64 at z = 250. It
+  scales colour and alpha together, which keeps the `rgb <= alpha` invariant
+  intact.
+- `render()` clears, then blits every flake with its own depth factor. Positions
+  are rounded, not truncated, so slow flakes do not stick to a pixel.
+- The engine and the buffer currently share one pixel space; per-monitor DPI is
+  handled by the overlay in phase 3.
+
+Verify (passing): clear, single pixel placement, clipping on all four edges,
+fully-outside sprites, depth fading, alpha compositing, premultiplied invariant
+over a whole frame, and a 320x200 frame with ~3177 visible pixels. A rendered
+800x500 frame was converted to PNG and eyeballed: flakes of several shapes fall
+with visible depth shading.
 
 ### Step 1.5 — Rain
 - Extend engine with rain drops (fast vertical lines, spawn from top, slight
