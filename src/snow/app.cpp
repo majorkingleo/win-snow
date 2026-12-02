@@ -19,6 +19,7 @@
 #include "app.h"
 
 #include "flake_resources.h"
+#include "logging.h"
 #include "renderer.h"
 
 #include <algorithm>
@@ -146,6 +147,13 @@ std::uint32_t randomSeed()
 
 LRESULT CALLBACK controlWindowProc( HWND window, UINT message, WPARAM wparam, LPARAM lparam )
 {
+    auto * app = reinterpret_cast<SnowApp *>( GetWindowLongPtrW( window, GWLP_USERDATA ) );
+
+    if( app != nullptr && message != 0 && message == reloadConfigMessage() ) {
+        app->reloadConfig();
+        return 0;
+    }
+
     return DefWindowProcW( window, message, wparam, lparam );
 }
 
@@ -180,10 +188,26 @@ SnowApp::~SnowApp()
     stop();
 }
 
-bool SnowApp::start( HINSTANCE instance, const Config & config, std::string * error )
+UINT reloadConfigMessage()
+{
+    static const UINT id = RegisterWindowMessageW( L"WinSnow.ReloadConfig" );
+
+    return id;
+}
+
+const wchar_t * controlWindowTitle()
+{
+    return L"WinSnowControl";
+}
+
+bool SnowApp::start( HINSTANCE instance, const Config & config,
+                     const std::string & configPath, const ConfigOverrides & overrides,
+                     std::string * error )
 {
     m_instance = instance;
     m_config = config;
+    m_configPath = configPath;
+    m_overrides = overrides;
 
     if( !loadFlakesFromResources( instance, m_cache, error ) ) {
         return false;
@@ -237,7 +261,7 @@ bool SnowApp::createControlWindow( std::string * error )
     // are excluded from broadcasts such as WM_DISPLAYCHANGE, and the settings
     // application has to find this window by name.
     m_control = CreateWindowExW( WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CONTROL_CLASS,
-                                 L"WinSnowControl", WS_POPUP,
+                                 controlWindowTitle(), WS_POPUP,
                                  0, 0, 0, 0, nullptr, nullptr, m_instance, nullptr );
 
     if( m_control == nullptr ) {
@@ -247,7 +271,32 @@ bool SnowApp::createControlWindow( std::string * error )
         return false;
     }
 
+    // The window procedure uses this to reach the application.
+    SetWindowLongPtrW( m_control, GWLP_USERDATA, reinterpret_cast<LONG_PTR>( this ) );
+
     return true;
+}
+
+void SnowApp::reloadConfig()
+{
+    if( m_configPath.empty() ) {
+        logMessage( "reload requested but no configuration path is known" );
+        return;
+    }
+
+    Config config;
+
+    if( !loadConfig( config, m_configPath ) ) {
+        logMessage( "reload failed: cannot read '%s'", m_configPath.c_str() );
+        return;
+    }
+
+    applyOverrides( config, m_overrides );
+    applyConfig( config );
+
+    logMessage( "reloaded '%s': type=%s particles=%d speed=%.2f scale=%d color=%06X",
+                m_configPath.c_str(), particleTypeName( config.type ), config.particles,
+                config.speed, config.scale, config.color );
 }
 
 void SnowApp::createLayers()

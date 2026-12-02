@@ -19,34 +19,16 @@
 // wsnow.exe entry point: command line, configuration, message pump.
 #include "app.h"
 #include "config.h"
+#include "logging.h"
 
 #include <windows.h>
 
-#include <cstdarg>
-#include <cstdio>
 #include <string>
 
 namespace {
 
 constexpr UINT_PTR TIMER_QUIT = 1;
 constexpr double STATS_INTERVAL_SECONDS = 5.0;
-
-void logMessage( const char * format, ... )
-{
-    char buffer[1024];
-
-    va_list arguments;
-    va_start( arguments, format );
-    std::vsnprintf( buffer, sizeof( buffer ), format, arguments );
-    va_end( arguments );
-
-    std::fprintf( stderr, "[winsnow] %s\n", buffer );
-    std::fflush( stderr );
-
-    OutputDebugStringA( "[winsnow] " );
-    OutputDebugStringA( buffer );
-    OutputDebugStringA( "\n" );
-}
 
 } // namespace
 
@@ -63,12 +45,12 @@ int main( int argc, char ** argv )
     const std::string configPath = overrides.config_path ? *overrides.config_path : defaultConfigPath();
 
     if( !loadConfig( config, configPath ) ) {
-        logMessage( "configuration '%s' could not be read, using defaults", configPath.c_str() );
+        wsn::logMessage( "configuration '%s' could not be read, using defaults", configPath.c_str() );
     }
 
     applyOverrides( config, overrides );
 
-    logMessage( "config '%s': type=%s particles=%d speed=%.2f scale=%d color=%06X",
+    wsn::logMessage( "config '%s': type=%s particles=%d speed=%.2f scale=%d color=%06X",
                 configPath.c_str(), particleTypeName( config.type ), config.particles,
                 config.speed, config.scale, config.color );
 
@@ -81,25 +63,25 @@ int main( int argc, char ** argv )
     wsn::SnowApp app;
     std::string error;
 
-    if( !app.start( instance, config, &error ) ) {
-        logMessage( "cannot start: %s", error.c_str() );
+    if( !app.start( instance, config, configPath, overrides, &error ) ) {
+        wsn::logMessage( "cannot start: %s", error.c_str() );
         MessageBoxW( nullptr, L"WinSnow could not start. See the log for details.",
                      L"WinSnow", MB_ICONERROR | MB_OK );
         return 1;
     }
 
-    logMessage( "%zu monitor(s) covered, first one %dx%d, %d flake patterns, animation started",
+    wsn::logMessage( "%zu monitor(s) covered, first one %dx%d, %d flake patterns, animation started",
                 app.layerCount(), app.firstWidth(), app.firstHeight(), app.patternCount() );
 
     if( app.layerCount() == 0 ) {
-        logMessage( "no monitor left to draw on (every monitor is ignored)" );
+        wsn::logMessage( "no monitor left to draw on (every monitor is ignored)" );
     }
 
     const HWND messageWindow = app.messageWindow();
 
     if( overrides.quit_after_ms ) {
         SetTimer( messageWindow, TIMER_QUIT, static_cast<UINT>( *overrides.quit_after_ms ), nullptr );
-        logMessage( "quitting after %d ms", *overrides.quit_after_ms );
+        wsn::logMessage( "quitting after %d ms", *overrides.quit_after_ms );
     }
 
     std::uint64_t lastFrameCount = 0;
@@ -115,7 +97,7 @@ int main( int argc, char ** argv )
 
         if( result == WAIT_TIMEOUT ) {
             const std::uint64_t frames = app.frames();
-            logMessage( "%.0f fps over the last %.0f s (%llu frames total)",
+            wsn::logMessage( "%.0f fps over the last %.0f s (%llu frames total)",
                         static_cast<double>( frames - lastFrameCount ) / STATS_INTERVAL_SECONDS,
                         STATS_INTERVAL_SECONDS,
                         static_cast<unsigned long long>( frames ) );
@@ -124,7 +106,7 @@ int main( int argc, char ** argv )
         }
 
         if( result != WAIT_OBJECT_0 ) {
-            logMessage( "message wait failed (%lu)", static_cast<unsigned long>( GetLastError() ) );
+            wsn::logMessage( "message wait failed (%lu)", static_cast<unsigned long>( GetLastError() ) );
             break;
         }
 
@@ -140,7 +122,7 @@ int main( int argc, char ** argv )
             }
 
             if( message.message == WM_DISPLAYCHANGE ) {
-                logMessage( "display configuration changed, rebuilding the overlays" );
+                wsn::logMessage( "display configuration changed, rebuilding the overlays" );
                 app.refreshMonitors();
                 continue;
             }
@@ -158,8 +140,8 @@ int main( int argc, char ** argv )
 
     app.stop();
 
-    logMessage( "stopped after %llu frames", static_cast<unsigned long long>( frames ) );
-    logMessage( "exiting" );
+    wsn::logMessage( "stopped after %llu frames", static_cast<unsigned long long>( frames ) );
+    wsn::logMessage( "exiting" );
 
     return 0;
 }

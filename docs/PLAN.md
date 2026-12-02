@@ -64,10 +64,11 @@ xsnow (also GPL-3.0).
   `Configfile2` engine copied from the serial2channel backend. The only section
   is `[winsnow]`.
 - CLI overrides config for a single run (`wsnow.exe --particles 200 --type snow`).
-- Reload: `wsnow.exe` owns a hidden message-only window
-  (`WinSnowControl` class). `wsnow-settings.exe` broadcasts
-  `RegisterWindowMessage("WinSnow.ReloadConfig")`. `wsnow.exe` re-reads the
-  config and applies it live.
+- Reload: `wsnow.exe` owns a hidden top level window titled
+  `WinSnowControl`, so `FindWindowW` finds it and it receives broadcasts.
+  `wsnow-settings.exe` broadcasts
+  `RegisterWindowMessage("WinSnow.ReloadConfig")`; `wsnow.exe` re-reads the
+  config, re-applies the command line overrides and applies the result live.
 
 ## Project layout
 
@@ -105,6 +106,7 @@ win-snow/
       animator.h/.cpp        DwmFlush paced frame loop on its own thread
       app.h/.cpp             SnowApp: overlay + sprites + simulation + loop
       flake_resources.h/.cpp embedded XPM resources -> sprite cache
+      logging.h/.cpp         stderr + OutputDebugString log
       main.cpp               process entry, message loop
       tray.h/.cpp            tray icon: pause/resume/settings/quit
       main.cpp               message loop + timers + IPC
@@ -140,7 +142,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0-2 and step 3.1-3.2 done (build side).** Start with step 3.3.
+Progress: **Phase 0-2 and Phase 3 done (build side).** Start with Phase 4 step 4.1.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -550,11 +552,32 @@ scripts/build-snow.sh -> wsnow.exe (1734690 bytes)
 **Deferred to Windows:** the actual multi-monitor layout, and that
 `WM_DISPLAYCHANGE` recreates the right number of overlays.
 
-### Step 3.3 — Config file + reload IPC
+### ~~Step 3.3 — Config file + reload IPC~~ DONE (visual check deferred)
 - `wsnow.exe` reads `%APPDATA%\WinSnow\config.ini` at start.
 - Hidden message-only window + `RegisterWindowMessage("WinSnow.ReloadConfig")`.
 - Verify: edit config while running, post the message from a tiny test, see it
   re-read.
+
+**Done.** `SnowApp` keeps the configuration path and the command line overrides,
+and `reloadConfig()` re-reads the file and applies the overrides again.
+
+- The window is a hidden **top level** window (`WinSnowControl`, class of the
+  same name), not a message-only one: message-only windows do not receive
+  broadcasts such as `WM_DISPLAYCHANGE`, and `FindWindowW` cannot find them.
+- `reloadConfigMessage()` wraps `RegisterWindowMessageW("WinSnow.ReloadConfig")`
+  in a function-local static, so the id is registered exactly once per process
+  and is identical in every process.
+- The control window procedure reaches the application through
+  `GWLP_USERDATA`, checks the message id first (it is not a compile time
+  constant) and then calls `reloadConfig()`.
+- `reloadConfig()` logs what it read, so the debug-output log shows the reload.
+- Logging moved to `src/snow/logging.h/.cpp` (`wsn::logMessage`) because both
+  `main.cpp` and `app.cpp` need it now.
+
+Verify (build side, passing): `scripts/build-snow.sh` -> wsnow.exe.
+
+**Deferred to Windows:** editing `config.ini` while running and posting
+`WinSnow.ReloadConfig` from the settings application (phase 6) or a debug tool.
 
 ### Phase 3 exit criteria
 - `wsnow.exe --type snow --particles 200` animates over the desktop,

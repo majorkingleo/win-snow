@@ -59,7 +59,12 @@ public:
 
     /// Creates the control window, one overlay per monitor and starts the
     /// animation loop. `error` gets a readable message on failure.
-    bool start( HINSTANCE instance, const Config & config, std::string * error = nullptr );
+    ///
+    /// `configPath` and `overrides` are kept so a reload can re-read the file
+    /// and apply the command line on top of it again.
+    bool start( HINSTANCE instance, const Config & config,
+                const std::string & configPath, const ConfigOverrides & overrides,
+                std::string * error = nullptr );
 
     /// Stops the loop and destroys every window. Safe to call twice.
     void stop();
@@ -69,6 +74,10 @@ public:
 
     /// Re-enumerates the monitors; used on WM_DISPLAYCHANGE.
     void refreshMonitors();
+
+    /// Re-reads the configuration file and applies it to the running app.
+    /// Triggered by `reloadConfigMessage()` from the settings application.
+    void reloadConfig();
 
     const Config & config() const { return m_config; }
 
@@ -97,11 +106,21 @@ private:
 
     HINSTANCE                                  m_instance{nullptr};
     Config                                     m_config;
+    std::string                                m_configPath;
+    ConfigOverrides                            m_overrides;
     SpriteCache                                m_cache;
     std::vector<std::unique_ptr<MonitorLayer>> m_layers;
     std::unique_ptr<Animator>                  m_animator;
     HWND                                       m_control{nullptr};
     bool                                       m_started{false};
 };
+
+/// Window message the settings application broadcasts to ask the running
+/// wsnow.exe to re-read its configuration file. Registered once per process.
+UINT reloadConfigMessage();
+
+/// Window title of the hidden control window, i.e. what `FindWindowW` uses to
+/// locate a running instance.
+const wchar_t * controlWindowTitle();
 
 } // namespace wsn
