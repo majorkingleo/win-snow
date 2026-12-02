@@ -57,14 +57,16 @@ PROJECT_SOURCES=(
   "$ROOT/src/common/config/ConfigWinSnow.cc"
   "$ROOT/src/common/config/ConfigGlobal.cc"
   "$ROOT/src/snow/flake.cpp"
+  "$ROOT/src/snow/engine.cpp"
 )
 
 # name of the test binary -> source files that provide main() and the checks
 declare -A TESTS=(
   [config_test]="$ROOT/src/common/config_test.cpp"
   [flake_test]="$ROOT/src/snow/flake_test.cpp"
+  [engine_test]="$ROOT/src/snow/engine_test.cpp"
 )
-TEST_ORDER=(config_test flake_test)
+TEST_ORDER=(config_test flake_test engine_test)
 
 object_of() {
   echo "$BUILD/obj/$(echo "${1#${ROOT}/}" | tr '/' '_' | sed -E 's/\.(cc|cpp|c)$/.o/')"

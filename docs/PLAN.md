@@ -95,7 +95,8 @@ win-snow/
       flake.h/.cpp           sprite cache: XPM -> ARGB sprites
       flake_test.cpp         native tests for the sprite cache
       particle.h             flake/rain particle data
-      engine.h/.cpp          particle system: update/render lifecycle
+      engine.h/.cpp          snow simulation: positions, speeds, spawning
+      engine_test.cpp        native tests for the simulation
       renderer.h/.cpp        ARGB DIB blitting (premultiplied)
       overlay.h/.cpp         one Win32 layered window per monitor
       tray.h/.cpp            tray icon: pause/resume/settings/quit
@@ -132,7 +133,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0 done, Phase 1 steps 1.1 and 1.2 done.** Start with step 1.3.
+Progress: **Phase 0 done, Phase 1 steps 1.1-1.3 done.** Start with step 1.4.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -250,7 +251,7 @@ All seven patterns were dumped as ASCII to confirm the geometry:
 flake0 3x3, flake1 8x8, flake2 8x8 (the `#else` branch), flake3 8x8,
 flake4 8x8, flake5 8x8, flake6 3x3.
 
-### Step 1.3 — Physics update
+### ~~Step 1.3 — Physics update~~ DONE
 - Create `src/snow/engine.h/.cpp`:
   - `struct Engine { vector<Flake> flakes; ... };`
   - `void update(Engine&, double dt, int width, int height);`
@@ -260,6 +261,35 @@ flake4 8x8, flake5 8x8, flake6 3x3.
   bottom/sides; keep particle count near target.
 - Verify: native test runs 1000 updates and asserts `flakes.size()` stays in
   `[0, particles]` and flakes are inside bounds.
+
+**Done.** Files: `src/snow/engine.h/.cpp`, `src/snow/engine_test.cpp`.
+`particle.h` moved into `namespace wsn`.
+
+Design as built:
+
+- `EngineParams { maxParticles, speed, scale, patternCount, spawnPerSecond }`,
+  filled from `Config` by the caller.
+- Time is in **seconds**, so the result does not depend on the frame rate; a
+  step longer than 0.1 s is clamped so a stalled frame or a debugger break does
+  not teleport the flakes.
+- Fall speed is 100..300 px/s, skewed towards the slow end with
+  `min(1, exponential()/3)` (re-derived from the behaviour, not copied).
+  Horizontal drift is +-30 px/s.
+- Depth `z` is a uniform 0..250 per flake; `sprite` is a uniform index into the
+  loaded patterns; `scale` comes from the params.
+- Spawning is rate based: `spawnPerSecond` (default 40) fills the screen over
+  about five seconds instead of dropping 200 flakes in one frame. The banked
+  time is capped at one flake while the screen is full, so a resize does not
+  release a burst.
+- Flakes are removed as soon as they leave the rectangle; the loop compacts in
+  place instead of erasing one by one.
+- Seeded `std::mt19937`; the application seeds from the clock, the tests use
+  fixed seeds.
+
+Verify (passing): 1000 frames at 60 fps on 1920x1080 reach the full 200 flakes,
+the count never exceeds the limit, every flake stays inside the area on every
+frame, speeds stay within their bounds, the same seed reproduces the same
+result, and 60 fps and 30 fps fill the screen equally fast.
 
 ### Step 1.4 — Software render to ARGB buffer
 - Create `src/snow/renderer.h/.cpp`:

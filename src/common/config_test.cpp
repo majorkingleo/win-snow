@@ -221,11 +221,11 @@ void testConfigRoundTrip()
 
 void testParticleDefaults()
 {
-    const Flake flake;
+    const wsn::Flake flake;
     checkEqual( flake.scale, 1, "flake default scale" );
     checkEqual( flake.sprite, 0, "flake default sprite" );
 
-    const RainDrop drop;
+    const wsn::RainDrop drop;
     checkEqual( drop.length, 6, "raindrop default length" );
 }
 

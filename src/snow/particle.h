@@ -20,6 +20,8 @@
 
 #include <cstdint>
 
+namespace wsn {
+
 /// One snowflake.
 ///
 /// Coordinates are simulation units, which are logical pixels of the monitor
@@ -45,3 +47,5 @@ struct RainDrop
     int     length{6};
     std::uint8_t z{0};
 };
+
+} // namespace wsn
