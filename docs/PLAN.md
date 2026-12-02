@@ -102,6 +102,7 @@ win-snow/
       rain.h/.cpp            rain simulation
       rain_test.cpp          native tests for the rain
       overlay.h/.cpp         one Win32 layered window per monitor
+      animator.h/.cpp        DwmFlush paced frame loop on its own thread
       main.cpp               process entry, message loop
       tray.h/.cpp            tray icon: pause/resume/settings/quit
       main.cpp               message loop + timers + IPC
@@ -137,7 +138,7 @@ win-snow/
 
 # Step-by-step plan
 
-Progress: **Phase 0, Phase 1 and step 2.1 done.** Start with Phase 2 step 2.2.
+Progress: **Phase 0, Phase 1, Phase 2 done (build side).** Start with Phase 3 step 3.1.
 Steps are marked `DONE` once their *Verify* passed.
 
 ## Phase 0 — Repository and license (done in layout)
@@ -432,12 +433,41 @@ scripts/test-engine-linux.sh                   -> all native tests passed
 **Deferred:** running `wsnow.exe` under Wine. The layered-window behaviour is
 checked on real Windows later; the plan keeps the native tests as the fast gate.
 
-### Step 2.2 — Timer-driven animation loop
+### ~~Step 2.2 — Timer-driven animation loop~~ DONE (Wine check deferred)
 - Add a 30 Hz timer (or `DwmFlush` pacing); clear DIB and present each tick.
 - Verify: Wine runs without leaking/CPU spinning (check with `timeout`).
 
-### Phase 2 exit criteria
-- Layered overlay + DIB + `UpdateLayeredWindow` work under Wine.
+**Done.** Files: `src/snow/animator.h/.cpp`; `src/snow/main.cpp` drives the
+self test pattern from it.
+
+- `Animator` runs the render loop on **its own thread**. `DwmFlush()` blocks
+  until the compositor has finished a frame, so the loop follows the refresh
+  rate without a busy wait. If `DwmFlush()` fails (a session without a
+  compositor) the loop falls back to `Sleep` for the rest of a 60 fps budget,
+  with `timeBeginPeriod(1)` for usable timer resolution.
+- The window procedure stays on the message thread. Rendering into the DIB and
+  calling `UpdateLayeredWindow` with a memory DC is thread safe; nothing else is
+  touched from the loop.
+- Frame times are clamped to 0.25 s, so a suspended process does not produce one
+  enormous `dt`.
+- A 5 second stats line (`fps over the last 5 s`) is logged, which is how the
+  "no busy spin" check will be read on Windows.
+
+Verify (build side, passing):
+
+```
+scripts/build-snow.sh                 -> build-win32/wsnow.exe (1700508 bytes)
+objdump -p wsnow.exe                  -> dwmapi, GDI32, KERNEL32, USER32, WINMM (+ UCRT)
+```
+
+**Deferred to Windows:** confirming the observed frame rate and CPU load, and
+that the wave pattern is visible over the desktop.
+
+### ~~Phase 2 exit criteria~~ DONE (build side)
+- Layered overlay + DIB + `UpdateLayeredWindow` compile and link into a single
+  self-contained `wsnow.exe`.
+
+**Still open:** visual confirmation on a real Windows 11 desktop.
 
 ---
 

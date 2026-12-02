@@ -18,13 +18,16 @@
 */
 // wsnow.exe entry point.
 //
-// Phase 2 spike: one click-through layered window over the primary monitor that
-// shows a self test pattern. Phase 3 replaces the pattern with the snow engine.
+// Phase 2: one click-through layered window over the primary monitor, driven by
+// a DwmFlush paced animation loop that shows a self test pattern. Phase 3
+// replaces the pattern with the snow engine.
+#include "animator.h"
 #include "config.h"
 #include "overlay.h"
 
 #include <windows.h>
 
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <string>
@@ -32,6 +35,20 @@
 namespace {
 
 constexpr UINT_PTR TIMER_QUIT = 1;
+constexpr double STATS_INTERVAL_SECONDS = 5.0;
+
+// Table lookup for the self test wave; recomputing sin() per pixel per frame is
+// wasted work even for a pattern that only exists to prove the loop runs.
+constexpr int WAVE_TABLE_SIZE = 1024;
+
+float g_wave[WAVE_TABLE_SIZE];
+
+void initWaveTable()
+{
+    for( int i = 0; i < WAVE_TABLE_SIZE; ++i ) {
+        g_wave[i] = static_cast<float>( std::sin( 2.0 * 3.14159265358979323846 * i / WAVE_TABLE_SIZE ) );
+    }
+}
 
 void logMessage( const char * format, ... )
 {
@@ -64,7 +81,6 @@ RECT primaryWorkArea()
     if( monitor != nullptr && GetMonitorInfoW( monitor, &info ) ) {
         area = info.rcWork;
     } else {
-        // Fall back to the whole virtual screen.
         area.left = 0;
         area.top = 0;
         area.right = GetSystemMetrics( SM_CXSCREEN );
@@ -74,9 +90,10 @@ RECT primaryWorkArea()
     return area;
 }
 
-/// Diagonal alpha ramp in the configured colour. Proves two things at once:
-/// the DIB reaches the screen, and the alpha is per pixel rather than uniform.
-void fillSelfTestPattern( wsn::Overlay & overlay, std::uint32_t color )
+/// Moving diagonal wave in the configured colour. Proves three things at once:
+/// the DIB reaches the screen, the alpha is per pixel rather than uniform, and
+/// the loop keeps redrawing.
+void drawSelfTestPattern( wsn::Overlay & overlay, std::uint32_t color, double phase )
 {
     const int width = overlay.width();
     const int height = overlay.height();
@@ -91,14 +108,18 @@ void fillSelfTestPattern( wsn::Overlay & overlay, std::uint32_t color )
     const std::uint32_t green = (color >>  8) & 0xFF;
     const std::uint32_t blue  = color & 0xFF;
 
+    const double phaseOffset = phase * 0.5;
+
     for( int y = 0; y < height; ++y ) {
-        const std::uint32_t vertical = static_cast<std::uint32_t>( y ) * 255u / static_cast<std::uint32_t>( height );
+        const int rowBase = (y * 3) % WAVE_TABLE_SIZE;
 
         for( int x = 0; x < width; ++x ) {
-            const std::uint32_t horizontal = static_cast<std::uint32_t>( x ) * 255u / static_cast<std::uint32_t>( width );
-            const std::uint32_t alpha = (horizontal + vertical) / 2u;
+            const int index = (rowBase + x * 2 + static_cast<int>( phaseOffset * WAVE_TABLE_SIZE )) & (WAVE_TABLE_SIZE - 1);
 
-            // Premultiplied, matching the DIB contract.
+            // (1 + sin) / 2 -> 0..1, then scaled down so the pattern stays faint.
+            const std::uint32_t wave = static_cast<std::uint32_t>( (g_wave[index] + 1.0f) * 110.0f );
+            const std::uint32_t alpha = (wave > 255u) ? 255u : wave;
+
             pixels[static_cast<std::size_t>( y ) * static_cast<std::size_t>( width ) + static_cast<std::size_t>( x )] =
                 (alpha << 24) | (red * alpha / 255u) << 16 | (green * alpha / 255u) << 8 | (blue * alpha / 255u);
         }
@@ -148,14 +169,33 @@ int main( int argc, char ** argv )
         return 1;
     }
 
-    fillSelfTestPattern( overlay, config.color );
+    initWaveTable();
 
-    if( !overlay.present() ) {
-        logMessage( "cannot present the first frame" );
-        return 1;
-    }
+    double phase = 0.0;
+    double statsTimer = 0.0;
+    std::uint64_t lastFrameCount = 0;
 
-    logMessage( "overlay presented %dx%d", overlay.width(), overlay.height() );
+    wsn::Animator animator( [&]( double dt ) {
+        phase += dt;
+        drawSelfTestPattern( overlay, config.color, phase );
+        overlay.present();
+
+        statsTimer += dt;
+
+        if( statsTimer >= STATS_INTERVAL_SECONDS ) {
+            const std::uint64_t frames = animator.frames();
+            logMessage( "%.0f fps over the last %.0f s (%llu frames total)",
+                        static_cast<double>( frames - lastFrameCount ) / statsTimer,
+                        statsTimer,
+                        static_cast<unsigned long long>( frames ) );
+            lastFrameCount = frames;
+            statsTimer = 0.0;
+        }
+    } );
+
+    animator.start( 60.0 );
+
+    logMessage( "overlay presented %dx%d, animation started", overlay.width(), overlay.height() );
 
     HWND quitWindow = overlay.window();
 
@@ -190,6 +230,10 @@ int main( int argc, char ** argv )
     if( overrides.quit_after_ms ) {
         KillTimer( quitWindow, TIMER_QUIT );
     }
+
+    animator.stop();
+
+    logMessage( "stopped after %llu frames", static_cast<unsigned long long>( animator.frames() ) );
 
     overlay.destroy();
 
