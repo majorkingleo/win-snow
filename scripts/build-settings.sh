@@ -98,12 +98,17 @@ object_of() {
 
 mkdir -p "$OBJ"
 
+# Headers are not tracked per object, so a changed header (a new member in a
+# class, say) rebuilds everything; a stale object would otherwise disagree about
+# the class layout and corrupt the heap.
+NEWEST_HEADER=$(find "$ROOT/src" "$CPPUTILS" -name '*.h' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+
 OBJECTS=()
 for source in "${CPPUTILS_SOURCES[@]}" "${PROJECT_SOURCES[@]}"; do
   object=$(object_of "$source")
   OBJECTS+=("$object")
 
-  if [ ! -f "$object" ] || [ "$source" -nt "$object" ]; then
+  if [ ! -f "$object" ] || [ "$source" -nt "$object" ] || [ "$NEWEST_HEADER" -nt "$object" ]; then
     echo "== compile ${source#${ROOT}/}"
     "$CXX" "${CXXFLAGS[@]}" -c "$source" -o "$object"
   fi
@@ -122,11 +127,19 @@ echo "== link wsnow-settings.exe"
   "${OBJECTS[@]}" "$RESOURCE_O" "${RUNTIME[@]}" "$FOX_LIB" "${FOX_PLATFORM_LIBS[@]}" -lole32 -luuid
 
 echo "== runtime files"
-cp -f "$FOX_BUILD/bin/libFOX-2.0.dll" \
-      "$FOX_BUILD/bin/libgcc_s_seh-1.dll" \
-      "$FOX_BUILD/bin/libstdc++-6.dll" \
-      "$FOX_BUILD/bin/libwinpthread-1.dll" \
-      "$OUT/" 2>/dev/null || true
+# The FOX build already collects libFOX-2.0.dll together with everything it
+# imports (MinGW runtime, jpeg, tiff, jxl, zlib, ...), so copy the whole set:
+# the program must start without the MSYS2 directories on the PATH.
+shopt -s nullglob
+FOX_DLLS=("$FOX_BUILD"/bin/*.dll)
+shopt -u nullglob
+
+if [ "${#FOX_DLLS[@]}" -eq 0 ]; then
+  echo "no DLLs found in $FOX_BUILD/bin" >&2
+  exit 1
+fi
+
+cp -f "${FOX_DLLS[@]}" "$OUT/"
 
 if [ "${WSNOW_STRIP:-1}" = "1" ]; then
   "$STRIP" --strip-unneeded "$OUT/wsnow-settings.exe" || true

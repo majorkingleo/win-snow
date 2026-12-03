@@ -62,11 +62,10 @@ mkdir -p "$STAGE"
 
 cp -f "$OUT/wsnow.exe" \
       "$OUT/wsnow-settings.exe" \
-      "$OUT/libFOX-2.0.dll" \
-      "$OUT/libgcc_s_seh-1.dll" \
-      "$OUT/libstdc++-6.dll" \
-      "$OUT/libwinpthread-1.dll" \
       "$STAGE/"
+
+# Every DLL next to the executables: FOX plus what it imports.
+cp -f "$OUT"/*.dll "$STAGE/"
 
 cp -f "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/NOTICE.md" "$STAGE/"
 cp -f "$ROOT/VERSION.txt" "$STAGE/"

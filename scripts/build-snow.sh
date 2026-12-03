@@ -94,12 +94,17 @@ object_of() {
 
 mkdir -p "$OBJ"
 
+# Headers are not tracked per object, so a changed header (a new member in a
+# class, say) rebuilds everything; a stale object would otherwise disagree about
+# the class layout and corrupt the heap.
+NEWEST_HEADER=$(find "$ROOT/src" "$CPPUTILS" -name '*.h' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+
 OBJECTS=()
 for source in "${CPPUTILS_SOURCES[@]}" "${PROJECT_SOURCES[@]}"; do
   object=$(object_of "$source")
   OBJECTS+=("$object")
 
-  if [ ! -f "$object" ] || [ "$source" -nt "$object" ]; then
+  if [ ! -f "$object" ] || [ "$source" -nt "$object" ] || [ "$NEWEST_HEADER" -nt "$object" ]; then
     echo "== compile ${source#${ROOT}/}"
     "$CXX" "${CXXFLAGS[@]}" -c "$source" -o "$object"
   fi
@@ -115,10 +120,19 @@ echo "== resources"
 VERSION=$("$ROOT/scripts/gen-version.sh" "$OUT")
 echo "-- version $VERSION" >&2
 
+# The paths end up inside the .rc file, where MSYS2 cannot translate them for the
+# native windres, so write them in Windows form (D:/...) when cygpath exists.
+PIXMAPS="$ROOT/resources/pixmaps"
+if command -v cygpath >/dev/null 2>&1; then
+  PIXMAPS_RC=$(cygpath -m "$PIXMAPS")
+else
+  PIXMAPS_RC=$PIXMAPS
+fi
+
 : > "$RESOURCE_FLAKES"
 flake=0
-while [ -f "$ROOT/resources/pixmaps/flake$flake.xpm" ]; do
-  printf 'FLAKE%d XPM "%s"\n' "$flake" "$ROOT/resources/pixmaps/flake$flake.xpm" >> "$RESOURCE_FLAKES"
+while [ -f "$PIXMAPS/flake$flake.xpm" ]; do
+  printf 'FLAKE%d XPM "%s"\n' "$flake" "$PIXMAPS_RC/flake$flake.xpm" >> "$RESOURCE_FLAKES"
   flake=$((flake + 1))
 done
 echo "-- $flake flake patterns" >&2
