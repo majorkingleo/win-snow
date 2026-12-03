@@ -97,6 +97,10 @@ public:
     /// Forgets every pile and every ledge.
     void clear();
 
+    /// Takes the snow off every surface, and what was about to fly off, without
+    /// a trace. The surfaces stay.
+    void dropAll();
+
     /// Replaces the surfaces. Piles of ledges that are still there are kept
     /// unless their window moved.
     ///

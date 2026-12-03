@@ -145,6 +145,8 @@ private:
     HMENU                                      m_trayMenu{nullptr};
     bool                                       m_started{false};
     double                                     m_scanElapsed{1.0};
+    bool                                       m_desktopKnown{false};
+    std::vector<unsigned char>                 m_desktopId;
 };
 
 /// Window message the settings application broadcasts to ask the running

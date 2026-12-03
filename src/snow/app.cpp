@@ -44,6 +44,27 @@ const wchar_t * CONTROL_CLASS = L"WinSnowControl";
 // follows a dragged window, long enough that the scan stays unnoticeable.
 constexpr double WINDOW_SCAN_SECONDS = 0.1;
 
+/// Identifier of the virtual desktop that is shown now, as Explorer keeps it in
+/// the registry. Empty when there is none (a single desktop that was never
+/// switched), which is a value of its own.
+std::vector<unsigned char> currentDesktopId()
+{
+    std::vector<unsigned char> id( 64 );
+    DWORD size = static_cast<DWORD>( id.size() );
+
+    const LONG result = RegGetValueW( HKEY_CURRENT_USER,
+                                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops",
+                                      L"CurrentVirtualDesktop", RRF_RT_REG_BINARY, nullptr, id.data(), &size );
+
+    if( result != ERROR_SUCCESS ) {
+        return {};
+    }
+
+    id.resize( size );
+
+    return id;
+}
+
 /// One entry of the monitor enumeration.
 struct MonitorEntry
 {
@@ -743,6 +764,18 @@ void SnowApp::updateLedges( double dt )
 
     m_scanElapsed = 0.0;
 
+    // Another virtual desktop shows other windows, so the snow that lay on the
+    // windows and on the floor of this one has to go.
+    const std::vector<unsigned char> desktop = currentDesktopId();
+
+    if( m_desktopKnown && desktop != m_desktopId ) {
+        for( auto & layer : m_layers ) {
+            layer->snow.piles().dropAll();
+        }
+    }
+
+    m_desktopId = desktop;
+    m_desktopKnown = true;
     const std::vector<WindowRect> windows = scanWindows();
     std::vector<WindowRect> local;
 

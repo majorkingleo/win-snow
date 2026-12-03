@@ -194,6 +194,15 @@ void Piles::clear()
     m_released.clear();
 }
 
+void Piles::dropAll()
+{
+    for( Entry & entry : m_entries ) {
+        std::fill( entry.heights.begin(), entry.heights.end(), 0.0f );
+    }
+
+    m_released.clear();
+}
+
 std::vector<SnowRelease> Piles::takeReleased()
 {
     std::vector<SnowRelease> released;

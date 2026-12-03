@@ -271,6 +271,42 @@ void testClosedWindowFlushesSnow()
     check( piles.takeReleased().empty(), "a covered window does not flush" );
 }
 
+void testDropAllClearsEverything()
+{
+    wsn::Piles piles;
+    piles.configure( true, 1, 40.0 );
+
+    const std::vector<wsn::WindowRect> windows = { window( 7, 100, 300, 700, 500 ) };
+    piles.setLedges( wsn::buildLedges( windows, WIDTH, HEIGHT, false ), &windows );
+
+    for( int round = 0; round < 10; ++round ) {
+        for( int x = 0; x < WIDTH; ++x ) {
+            for( int i = 0; i < 40; ++i ) {
+                piles.land( x, 290.0, x, 301.0 );
+                piles.land( x, 590.0, x, 601.0 );
+            }
+        }
+    }
+
+    // Another desktop: the snow goes without flying off, even when the windows
+    // of the old desktop are gone at the next scan.
+    piles.dropAll();
+
+    const std::vector<wsn::WindowRect> none;
+    piles.setLedges( wsn::buildLedges( none, WIDTH, HEIGHT, false ), &none );
+    check( piles.takeReleased().empty(), "nothing flies off after the desktop changed" );
+
+    float total = 0.0f;
+
+    for( std::size_t i = 0; i < piles.ledgeCount(); ++i ) {
+        for( int x = 0; x < WIDTH; ++x ) {
+            total += piles.height( i, x );
+        }
+    }
+
+    checkEqual( total, 0.0f, "the floor is clean after the desktop changed" );
+}
+
 void testMovedWindowShakesSnowOff()
 {
     wsn::Piles piles;
@@ -527,6 +563,7 @@ int main()
     testPileFollowsWindow();
     testMovedWindowShakesSnowOff();
     testClosedWindowFlushesSnow();
+    testDropAllClearsEverything();
     testPileIsCapped();
     testCornersStayFree();
     testDisabledPiles();
