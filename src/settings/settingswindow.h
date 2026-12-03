@@ -59,6 +59,7 @@ private:
     void showConfig( const Config & config );
     Config collect() const;
     bool save();
+    bool saveAutostart();
 
     std::string        m_configPath;
     Config        m_config;
@@ -69,5 +70,6 @@ private:
     FXSpinner *        m_scale{nullptr};
     FXColorWell *      m_color{nullptr};
     FXTextField *      m_ignore{nullptr};
+    FXCheckButton *    m_autostart{nullptr};
     FXLabel *          m_status{nullptr};
 };
