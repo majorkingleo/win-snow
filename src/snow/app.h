@@ -76,6 +76,10 @@ public:
     /// Re-enumerates the monitors; used on WM_DISPLAYCHANGE.
     void refreshMonitors();
 
+    /// Restores the "behind the windows" position when the shell moved it;
+    /// called from the message thread on a timer. No-op in the normal mode.
+    void keepZOrder();
+
     /// Re-reads the configuration file and applies it to the running app.
     /// Triggered by `reloadConfigMessage()` from the settings application.
     void reloadConfig();

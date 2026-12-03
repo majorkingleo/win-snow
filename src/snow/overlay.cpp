@@ -52,6 +52,35 @@ bool registerWindowClass( HINSTANCE instance )
     return true;
 }
 
+/// The top level window that holds the desktop icons: Progman, or a WorkerW
+/// on systems where the wallpaper host differs. Nothing above it but our
+/// overlay is the "behind all windows" position.
+HWND findDesktopHost()
+{
+    HWND host = nullptr;
+
+    EnumWindows( []( HWND window, LPARAM param ) -> BOOL {
+                     if( FindWindowExW( window, nullptr, L"SHELLDLL_DefView", nullptr ) != nullptr ) {
+                         *reinterpret_cast<HWND *>( param ) = window;
+                         return FALSE;
+                     }
+
+                     return TRUE;
+                 },
+                 reinterpret_cast<LPARAM>( &host ) );
+
+    return host != nullptr ? host : GetShellWindow();
+}
+
+bool isOverlayWindow( HWND window )
+{
+    wchar_t name[32] = {};
+
+    GetClassNameW( window, name, static_cast<int>( sizeof( name ) / sizeof( name[0] ) ) );
+
+    return lstrcmpW( name, WINDOW_CLASS ) == 0;
+}
+
 } // namespace
 
 Overlay::Overlay() = default;
@@ -66,9 +95,11 @@ const wchar_t * Overlay::windowClass()
     return WINDOW_CLASS;
 }
 
-bool Overlay::create( HINSTANCE instance, const RECT & bounds, const char * errorContext )
+bool Overlay::create( HINSTANCE instance, const RECT & bounds, const char * errorContext, bool behind )
 {
     destroy();
+
+    m_behind = behind;
 
     const int w = bounds.right - bounds.left;
     const int h = bounds.bottom - bounds.top;
@@ -88,9 +119,12 @@ bool Overlay::create( HINSTANCE instance, const RECT & bounds, const char * erro
     // WS_EX_TRANSPARENT  clicks and the mouse pass straight through
     // WS_EX_NOACTIVATE   never takes the focus, not even when clicked
     // WS_EX_TOOLWINDOW   no taskbar button, no Alt-Tab entry
-    // WS_EX_TOPMOST      stays above normal windows
-    const DWORD exStyle = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
-                          WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    // WS_EX_TOPMOST      stays above normal windows (not in behind mode)
+    DWORD exStyle = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+
+    if( !m_behind ) {
+        exStyle |= WS_EX_TOPMOST;
+    }
 
     m_window = CreateWindowExW( exStyle, WINDOW_CLASS, L"WinSnow",
                                 WS_POPUP, bounds.left, bounds.top, w, h,
@@ -138,7 +172,50 @@ bool Overlay::create( HINSTANCE instance, const RECT & bounds, const char * erro
     // SW_SHOWNOACTIVATE: show without stealing the focus from the user's window.
     ShowWindow( m_window, SW_SHOWNOACTIVATE );
 
+    applyZOrder();
+
     return true;
+}
+
+void Overlay::keepZOrder()
+{
+    if( m_behind ) {
+        applyZOrder();
+    }
+}
+
+void Overlay::applyZOrder()
+{
+    if( m_window == nullptr || !m_behind ) {
+        return;
+    }
+
+    const UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    const HWND host = findDesktopHost();
+
+    if( host == nullptr ) {
+        SetWindowPos( m_window, HWND_BOTTOM, 0, 0, 0, 0, flags );
+        return;
+    }
+
+    // Already right when only overlays (one per monitor) lie between the
+    // desktop and this window; checking first keeps the 1 s refresh free of
+    // window moves.
+    for( HWND above = GetWindow( host, GW_HWNDPREV ); above != nullptr;
+         above = GetWindow( above, GW_HWNDPREV ) ) {
+        if( above == m_window ) {
+            return;
+        }
+
+        if( !isOverlayWindow( above ) ) {
+            break;
+        }
+    }
+
+    // Go to the very bottom, then slide the desktop host just below this
+    // window: the result is desktop, overlay, then every other window.
+    SetWindowPos( m_window, HWND_BOTTOM, 0, 0, 0, 0, flags );
+    SetWindowPos( host, m_window, 0, 0, 0, 0, flags );
 }
 
 void Overlay::destroy()

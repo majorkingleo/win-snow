@@ -70,6 +70,7 @@ private:
     FXSpinner *        m_scale{nullptr};
     FXColorWell *      m_color{nullptr};
     FXTextField *      m_ignore{nullptr};
+    FXCheckButton *    m_behind{nullptr};
     FXCheckButton *    m_autostart{nullptr};
     FXLabel *          m_status{nullptr};
 };

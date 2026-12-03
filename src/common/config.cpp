@@ -211,6 +211,7 @@ bool loadConfig( Config & config, const std::string & path )
         config.speed = section.getSpeed();
         config.scale = section.getScale();
         config.ignore_monitors = parseMonitorList( section.getIgnoreMonitors() );
+        config.behind_windows = section.isBehindWindows();
 
         if( !parseColor( section.getColor(), config.color ) ) {
             std::cerr << "config: invalid Color '" << section.getColor() << "', using FFFFFF" << std::endl;
@@ -268,6 +269,7 @@ bool saveConfig( const Config & config, const std::string & path )
         writeKey( "Scale", Tools::x2s( config.scale ) );
         writeKey( "Color", formatColor( config.color ) );
         writeKey( "IgnoreMonitors", joinMonitorList( config.ignore_monitors ) );
+        writeKey( "BehindWindows", config.behind_windows ? "true" : "false" );
         writeKey( "LogFile", have_log_file ? log_file.value : defaultLogPath() );
 
         ini.write();
@@ -285,7 +287,7 @@ bool saveConfig( const Config & config, const std::string & path )
 
 bool ConfigOverrides::empty() const
 {
-    return !type && !particles && !speed && !scale && !color && !ignore_monitors;
+    return !type && !particles && !speed && !scale && !color && !ignore_monitors && !behind_windows;
 }
 
 namespace {
@@ -301,6 +303,7 @@ void printUsage( const char * program )
         << "  --scale N               snowflake size multiplier, 1 or greater\n"
         << "  --color RRGGBB          particle color, six hex digits\n"
         << "  --ignore A,B            monitor names to skip, comma separated\n"
+        << "  --behind-windows on|off draw behind the application windows\n"
         << "  --config FILE           use FILE instead of the default config\n"
         << "  --quit-after-ms N       quit after N milliseconds (test hook)\n"
         << "  --dump-sprites DIR      write the rendered sprites as PPM and exit\n"
@@ -321,6 +324,23 @@ bool parsePositiveInt( const char * text, int & value )
     } catch( const std::exception & ) {
         return false;
     }
+}
+
+bool parseSwitch( const char * text, bool & value )
+{
+    const std::string word = text;
+
+    if( word == "on" || word == "true" || word == "1" ) {
+        value = true;
+        return true;
+    }
+
+    if( word == "off" || word == "false" || word == "0" ) {
+        value = false;
+        return true;
+    }
+
+    return false;
 }
 
 bool parsePositiveDouble( const char * text, double & value )
@@ -368,6 +388,7 @@ bool parseArgs( int argc, char ** argv, ConfigOverrides & overrides )
         const bool known = option == "--type"    || option == "--particles" ||
                            option == "--speed"   || option == "--scale"     ||
                            option == "--color"   || option == "--ignore"    ||
+                           option == "--behind-windows" ||
                            option == "--quit-after-ms" || option == "--dump-sprites";
 
         if( !known ) {
@@ -463,6 +484,18 @@ bool parseArgs( int argc, char ** argv, ConfigOverrides & overrides )
             overrides.ignore_monitors = parseMonitorList( value );
             continue;
         }
+
+        if( option == "--behind-windows" ) {
+            bool behind = false;
+
+            if( !parseSwitch( value, behind ) ) {
+                std::cerr << "error: --behind-windows needs on or off" << std::endl;
+                return false;
+            }
+
+            overrides.behind_windows = behind;
+            continue;
+        }
     }
 
     return true;
@@ -476,4 +509,5 @@ void applyOverrides( Config & config, const ConfigOverrides & overrides )
     if( overrides.scale )   config.scale = *overrides.scale;
     if( overrides.color )   config.color = *overrides.color;
     if( overrides.ignore_monitors ) config.ignore_monitors = *overrides.ignore_monitors;
+    if( overrides.behind_windows ) config.behind_windows = *overrides.behind_windows;
 }

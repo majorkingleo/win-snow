@@ -44,6 +44,10 @@ struct Config
     int                      scale{1};
     std::uint32_t            color{0x00FFFFFF};
     std::vector<std::string> ignore_monitors;
+
+    /// Draw between the desktop and the application windows instead of on top
+    /// of everything.
+    bool                     behind_windows{false};
 };
 
 /// Values given on the command line; only the set members override the file.
@@ -55,6 +59,7 @@ struct ConfigOverrides
     std::optional<int>                      scale;
     std::optional<std::uint32_t>            color;
     std::optional<std::vector<std::string>> ignore_monitors;
+    std::optional<bool>                     behind_windows;
 
     /// Set by `--config FILE`; the caller decides what to do with it.
     std::optional<std::string>              config_path;

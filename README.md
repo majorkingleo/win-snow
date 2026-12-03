@@ -24,6 +24,7 @@ wsnow.exe [options]
   --scale N               snowflake size multiplier (snow only)
   --color RRGGBB          particle colour, six hex digits
   --ignore A,B            monitors to skip (DISPLAY2, or a zero based index)
+  --behind-windows on|off draw the snow behind the application windows
   --config FILE           use FILE instead of the default config
 ```
 

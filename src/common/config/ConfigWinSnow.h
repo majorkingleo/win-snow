@@ -37,6 +37,7 @@ public:
     CONFIG_SIMPLE_DECLARE_INT( Scale );
     CONFIG_SIMPLE_DECLARE_STR( Color );
     CONFIG_SIMPLE_DECLARE_STR( IgnoreMonitors );
+    CONFIG_SIMPLE_DECLARE_BOOL( BehindWindows );
     CONFIG_SIMPLE_DECLARE_STR( LogFile );
 
 public:

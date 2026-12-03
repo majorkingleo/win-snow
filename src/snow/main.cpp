@@ -33,6 +33,7 @@
 namespace {
 
 constexpr UINT_PTR TIMER_QUIT = 1;
+constexpr UINT_PTR TIMER_ZORDER = 2;
 constexpr double STATS_INTERVAL_SECONDS = 5.0;
 
 /// Writes every sprite of the executable as a binary PPM so the anti-aliasing
@@ -162,6 +163,10 @@ int main( int argc, char ** argv )
     bool quitting = false;
     MSG message;
 
+    // Keeps the overlay behind the application windows when the shell shuffles
+    // the desktop windows; a no-op in the normal topmost mode.
+    SetTimer( messageWindow, TIMER_ZORDER, 1000, nullptr );
+
     while( !quitting ) {
         // Wait at most a second for a message, then log the frame rate. The
         // animation runs on its own thread, so this is only bookkeeping.
@@ -192,6 +197,11 @@ int main( int argc, char ** argv )
 
             if( message.hwnd == messageWindow && message.message == WM_TIMER && message.wParam == TIMER_QUIT ) {
                 PostQuitMessage( 0 );
+                continue;
+            }
+
+            if( message.hwnd == messageWindow && message.message == WM_TIMER && message.wParam == TIMER_ZORDER ) {
+                app.keepZOrder();
                 continue;
             }
 

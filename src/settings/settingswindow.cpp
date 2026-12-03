@@ -206,6 +206,10 @@ SettingsWindow::SettingsWindow( FXApp * app, const std::string & configPath )
     m_ignore = new FXTextField( monitors, 30, nullptr, 0, TEXTFIELD_NORMAL | LAYOUT_FILL_X );
     m_ignore->setTipText( "Device names such as DISPLAY2, comma separated. Empty means every monitor." );
 
+    m_behind = new FXCheckButton( root, "&Behind application windows", nullptr, 0,
+                                  CHECKBUTTON_NORMAL | LAYOUT_LEFT );
+    m_behind->setTipText( "Draw between the desktop and the windows instead of on top of everything." );
+
     m_autostart = new FXCheckButton( root, "&Start WinSnow when Windows starts", nullptr, 0,
                                      CHECKBUTTON_NORMAL | LAYOUT_LEFT );
 
@@ -253,6 +257,7 @@ void SettingsWindow::showConfig( const Config & config )
     m_scale->setValue( config.scale );
     m_color->setRGBA( toFoxColor( config.color ) );
     m_ignore->setText( joinMonitorList( config.ignore_monitors ).c_str() );
+    m_behind->setCheck( config.behind_windows );
     m_autostart->setCheck( autostartEnabled() );
 }
 
@@ -266,6 +271,7 @@ Config SettingsWindow::collect() const
     config.scale = m_scale->getValue();
     config.color = fromFoxColor( m_color->getRGBA() );
     config.ignore_monitors = parseMonitorList( m_ignore->getText().text() );
+    config.behind_windows = m_behind->getCheck() == TRUE;
 
     return config;
 }

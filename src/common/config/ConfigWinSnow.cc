@@ -29,6 +29,7 @@ ConfigSectionWinSnow::ConfigSectionWinSnow( const std::string & name, Configfile
   Scale( "Scale", 1 ),
   Color( "Color", "FFFFFF" ),
   IgnoreMonitors( "IgnoreMonitors", "" ),
+  BehindWindows( "BehindWindows", false ),
   LogFile( "LogFile", defaultLogPath() )
 {
     registerValue( &Type );
@@ -37,6 +38,7 @@ ConfigSectionWinSnow::ConfigSectionWinSnow( const std::string & name, Configfile
     registerValue( &Scale );
     registerValue( &Color );
     registerValue( &IgnoreMonitors );
+    registerValue( &BehindWindows );
     registerValue( &LogFile );
 }
 

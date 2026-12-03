@@ -134,6 +134,15 @@ void testParseArgs()
     runParseArgs( { "wsnow", "--type", "hail" }, ok );
     check( !ok, "reject unknown type" );
 
+    overrides = runParseArgs( { "wsnow", "--behind-windows", "on" }, ok );
+    check( ok && overrides.behind_windows && *overrides.behind_windows, "behind-windows on" );
+
+    overrides = runParseArgs( { "wsnow", "--behind-windows", "off" }, ok );
+    check( ok && overrides.behind_windows && !*overrides.behind_windows, "behind-windows off" );
+
+    runParseArgs( { "wsnow", "--behind-windows", "maybe" }, ok );
+    check( !ok, "reject unknown behind-windows value" );
+
     runParseArgs( { "wsnow", "--particles", "0" }, ok );
     check( !ok, "reject zero particles" );
 
@@ -188,6 +197,7 @@ void testConfigRoundTrip()
     saved.scale = 4;
     saved.color = 0x00123456;
     saved.ignore_monitors = { "DP-1", "HDMI-A-1" };
+    saved.behind_windows = true;
 
     check( saveConfig( saved, file.string() ), "saveConfig succeeds" );
     check( fs::exists( file ), "config file exists after save" );
@@ -204,6 +214,7 @@ void testConfigRoundTrip()
     check( loaded.color == 0x00123456, "round trip color" );
     checkEqual( loaded.ignore_monitors.size(), static_cast<std::size_t>( 2 ), "round trip monitors" );
     checkEqual( loaded.ignore_monitors.at( 0 ), std::string( "DP-1" ), "round trip monitor name" );
+    check( loaded.behind_windows, "round trip behind windows" );
 
     // A missing file is created with the defaults.
     const fs::path fresh = directory / "fresh.ini";

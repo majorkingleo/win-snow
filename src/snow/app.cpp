@@ -581,7 +581,8 @@ void SnowApp::createLayers()
 
         auto layer = std::make_unique<MonitorLayer>();
 
-        if( !layer->overlay.create( m_instance, entry.work, entry.shortName.c_str() ) ) {
+        if( !layer->overlay.create( m_instance, entry.work, entry.shortName.c_str(),
+                                    m_config.behind_windows ) ) {
             continue;   // an unusable monitor must not stop the others
         }
 
@@ -600,6 +601,13 @@ void SnowApp::createLayers()
 void SnowApp::destroyLayers()
 {
     m_layers.clear();
+}
+
+void SnowApp::keepZOrder()
+{
+    for( auto & layer : m_layers ) {
+        layer->overlay.keepZOrder();
+    }
 }
 
 void SnowApp::refreshMonitors()
@@ -637,6 +645,7 @@ void SnowApp::applyConfig( const Config & config )
     const bool typeChanged = (config.type != m_config.type);
     const bool monitorsChanged = (config.ignore_monitors != m_config.ignore_monitors);
     const bool colorChanged = (config.color != m_config.color);
+    const bool behindChanged = (config.behind_windows != m_config.behind_windows);
 
     m_config = config;
 
@@ -645,7 +654,7 @@ void SnowApp::applyConfig( const Config & config )
         m_cache.clearRendered();
     }
 
-    if( monitorsChanged ) {
+    if( monitorsChanged || behindChanged ) {
         refreshMonitors();
         return;
     }

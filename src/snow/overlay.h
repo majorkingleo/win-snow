@@ -45,7 +45,16 @@ public:
 
     /// Creates the window covering `bounds` (physical pixels) and the DIB that
     /// backs it. Returns false and fills `error` on failure.
-    bool create( HINSTANCE instance, const RECT & bounds, const char * errorContext );
+    ///
+    /// With `behind` the window sits directly above the desktop, below every
+    /// application window; otherwise it is topmost.
+    bool create( HINSTANCE instance, const RECT & bounds, const char * errorContext,
+                 bool behind = false );
+
+    /// Puts the window back into place when something moved it. Cheap when the
+    /// order is already right; only does work in behind mode. Call it from the
+    /// thread that owns the window.
+    void keepZOrder();
 
     void destroy();
 
@@ -72,6 +81,8 @@ public:
     static LRESULT CALLBACK windowProc( HWND window, UINT message, WPARAM wparam, LPARAM lparam );
 
 private:
+    void applyZOrder();
+
     HWND            m_window{nullptr};
     HDC             m_dc{nullptr};
     HBITMAP         m_bitmap{nullptr};
@@ -79,6 +90,7 @@ private:
     std::uint32_t * m_pixels{nullptr};
     RECT            m_bounds{};
     bool            m_presented{false};
+    bool            m_behind{false};
 };
 
 /// Opts the process into per-monitor DPI awareness so the overlay rectangle and
