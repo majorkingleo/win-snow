@@ -143,6 +143,21 @@ void testParseArgs()
     runParseArgs( { "wsnow", "--behind-windows", "maybe" }, ok );
     check( !ok, "reject unknown behind-windows value" );
 
+    overrides = runParseArgs( { "wsnow", "--lying-snow", "off" }, ok );
+    check( ok && overrides.lying_snow && !*overrides.lying_snow, "lying-snow off" );
+
+    overrides = runParseArgs( { "wsnow", "--lying-snow", "on" }, ok );
+    check( ok && overrides.lying_snow && *overrides.lying_snow, "lying-snow on" );
+
+    runParseArgs( { "wsnow", "--lying-snow", "maybe" }, ok );
+    check( !ok, "reject unknown lying-snow value" );
+
+    overrides = runParseArgs( { "wsnow", "--snow-height", "1.5" }, ok );
+    check( ok && overrides.snow_height_cm && *overrides.snow_height_cm == 1.5, "snow-height override" );
+
+    runParseArgs( { "wsnow", "--snow-height", "0" }, ok );
+    check( !ok, "reject zero snow height" );
+
     runParseArgs( { "wsnow", "--particles", "0" }, ok );
     check( !ok, "reject zero particles" );
 
@@ -197,7 +212,9 @@ void testConfigRoundTrip()
     saved.scale = 4;
     saved.color = 0x00123456;
     saved.ignore_monitors = { "DP-1", "HDMI-A-1" };
-    saved.behind_windows = true;
+    saved.behind_windows = false;
+    saved.lying_snow = false;
+    saved.snow_height_cm = 1.5;
 
     check( saveConfig( saved, file.string() ), "saveConfig succeeds" );
     check( fs::exists( file ), "config file exists after save" );
@@ -214,7 +231,9 @@ void testConfigRoundTrip()
     check( loaded.color == 0x00123456, "round trip color" );
     checkEqual( loaded.ignore_monitors.size(), static_cast<std::size_t>( 2 ), "round trip monitors" );
     checkEqual( loaded.ignore_monitors.at( 0 ), std::string( "DP-1" ), "round trip monitor name" );
-    check( loaded.behind_windows, "round trip behind windows" );
+    check( !loaded.behind_windows, "round trip behind windows" );
+    check( !loaded.lying_snow, "round trip lying snow" );
+    checkEqual( loaded.snow_height_cm, 1.5, "round trip snow height" );
 
     // A missing file is created with the defaults.
     const fs::path fresh = directory / "fresh.ini";
@@ -226,6 +245,9 @@ void testConfigRoundTrip()
     check( defaults.type == ParticleType::Snow, "default type" );
     check( defaults.color == 0x00FFFFFF, "default color" );
     checkEqual( defaults.speed, 1.0, "default speed" );
+    check( defaults.behind_windows, "behind windows is on by default" );
+    check( defaults.lying_snow, "lying snow is on by default" );
+    checkEqual( defaults.snow_height_cm, 3.0, "snow height defaults to 3 cm" );
 
     fs::remove_all( directory );
 }

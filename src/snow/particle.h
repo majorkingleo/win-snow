@@ -36,6 +36,13 @@ struct Flake
     double  dy{0};
     int     scale{1};
     int     sprite{0};
+
+    /// Seconds left of a turbulent flight (a flake shaken off a moving window).
+    /// While it is above 0 the velocity is pushed around at random and relaxes
+    /// towards `targetDx`/`targetDy`, the way the flake falls afterwards.
+    double  life{0};
+    double  targetDx{0};
+    double  targetDy{0};
 };
 
 /// One raindrop; drawn as a short slanted line, not as a sprite.

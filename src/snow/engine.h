@@ -19,6 +19,7 @@
 #pragma once
 
 #include "particle.h"
+#include "pile.h"
 
 #include <cstdint>
 #include <random>
@@ -45,6 +46,13 @@ struct EngineParams
     /// How many flakes are added per second while the screen still has room.
     /// Filling gradually avoids a wall of snow on the first frame.
     double spawnPerSecond{40.0};
+
+    /// Flakes that reach a window's top edge or the floor stay there and build
+    /// a pile instead of falling on.
+    bool   lyingSnow{false};
+
+    /// Highest a pile may get, in pixels.
+    double pileHeight{8.0};
 };
 
 /// Snow simulation for one monitor.
@@ -73,6 +81,11 @@ public:
 
     const std::vector<Flake> & flakes() const { return m_flakes; }
 
+    /// The surfaces and the snow lying on them. The caller keeps the ledges
+    /// current with `piles().setLedges()`.
+    Piles & piles() { return m_piles; }
+    const Piles & piles() const { return m_piles; }
+
     std::size_t count() const { return m_flakes.size(); }
 
     /// Flakes that left the area are recycled; this is the number the engine
@@ -80,13 +93,16 @@ public:
     std::size_t missing() const;
 
 private:
+    Flake makeFlake( int width );
     void spawnOne( int width, int height );
+    void blow( const SnowRelease & release, int width );
 
     double uniform();
     double exponential();
 
     EngineParams         m_params;
     std::vector<Flake>   m_flakes;
+    Piles                m_piles;
     std::mt19937         m_rng;
     double               m_spawnAccumulator{0.0};
 };

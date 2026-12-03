@@ -48,6 +48,13 @@ void blitSprite( std::uint32_t * buffer, int width, int height,
                  const Sprite & sprite, int x, int y,
                  std::uint32_t factor = 255 );
 
+/// Draws the snow lying on the ledges, without clearing the buffer. Does
+/// nothing while the piles are disabled. `render()` calls it first: full rows
+/// are stored, not blended, so it belongs on a freshly cleared buffer.
+void renderPiles( const Piles & piles,
+                  std::uint32_t * buffer, int width, int height,
+                  std::uint32_t color );
+
 /// Clears the buffer and draws every flake of `engine` into it.
 void render( const Engine & engine, SpriteCache & cache,
              std::uint32_t * buffer, int width, int height,

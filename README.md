@@ -25,6 +25,8 @@ wsnow.exe [options]
   --color RRGGBB          particle colour, six hex digits
   --ignore A,B            monitors to skip (DISPLAY2, or a zero based index)
   --behind-windows on|off draw the snow behind the application windows
+  --lying-snow on|off     let the snow lie on windows and the taskbar
+  --snow-height CM        maximum height of the lying snow in cm (default 3)
   --config FILE           use FILE instead of the default config
 ```
 

@@ -191,6 +191,14 @@ SettingsWindow::SettingsWindow( FXApp * app, const std::string & configPath )
     m_scale->setRange( 1, 8 );
     m_scale->setValue( 1 );
 
+    new FXLabel( matrix, "Snow &height (cm)", nullptr, LAYOUT_CENTER_Y | JUSTIFY_LEFT );
+
+    m_height = new FXRealSpinner( matrix, 6, nullptr, 0, REALSPIN_NORMAL | LAYOUT_FILL_COLUMN | LAYOUT_FILL_X );
+    m_height->setRange( 0.1, 30.0 );
+    m_height->setIncrement( 0.5 );
+    m_height->setGranularity( 0.1 );
+    m_height->setValue( 3.0 );
+    m_height->setTipText( "Highest pile of lying snow, in centimetres on screen." );
     new FXLabel( matrix, "&Colour", nullptr, LAYOUT_CENTER_Y | JUSTIFY_LEFT );
 
     m_color = new FXColorWell( matrix, FXRGB( 255, 255, 255 ), nullptr, 0,
@@ -209,6 +217,10 @@ SettingsWindow::SettingsWindow( FXApp * app, const std::string & configPath )
     m_behind = new FXCheckButton( root, "&Behind application windows", nullptr, 0,
                                   CHECKBUTTON_NORMAL | LAYOUT_LEFT );
     m_behind->setTipText( "Draw between the desktop and the windows instead of on top of everything." );
+
+    m_lying = new FXCheckButton( root, "Snow &lies on windows and the taskbar", nullptr, 0,
+                                 CHECKBUTTON_NORMAL | LAYOUT_LEFT );
+    m_lying->setTipText( "Snow piles up on the top edge of windows and on the taskbar. Snow only." );
 
     m_autostart = new FXCheckButton( root, "&Start WinSnow when Windows starts", nullptr, 0,
                                      CHECKBUTTON_NORMAL | LAYOUT_LEFT );
@@ -258,6 +270,8 @@ void SettingsWindow::showConfig( const Config & config )
     m_color->setRGBA( toFoxColor( config.color ) );
     m_ignore->setText( joinMonitorList( config.ignore_monitors ).c_str() );
     m_behind->setCheck( config.behind_windows );
+    m_lying->setCheck( config.lying_snow );
+    m_height->setValue( config.snow_height_cm );
     m_autostart->setCheck( autostartEnabled() );
 }
 
@@ -272,6 +286,8 @@ Config SettingsWindow::collect() const
     config.color = fromFoxColor( m_color->getRGBA() );
     config.ignore_monitors = parseMonitorList( m_ignore->getText().text() );
     config.behind_windows = m_behind->getCheck() == TRUE;
+    config.lying_snow = m_lying->getCheck() == TRUE;
+    config.snow_height_cm = m_height->getValue();
 
     return config;
 }

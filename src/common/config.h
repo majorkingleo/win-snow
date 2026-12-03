@@ -47,7 +47,13 @@ struct Config
 
     /// Draw between the desktop and the application windows instead of on top
     /// of everything.
-    bool                     behind_windows{false};
+    bool                     behind_windows{true};
+
+    /// Snow stays on the top edge of windows and on the floor, as in xsnow.
+    bool                     lying_snow{true};
+
+    /// Highest a pile of lying snow may get, in centimetres on screen.
+    double                   snow_height_cm{3.0};
 };
 
 /// Values given on the command line; only the set members override the file.
@@ -60,6 +66,8 @@ struct ConfigOverrides
     std::optional<std::uint32_t>            color;
     std::optional<std::vector<std::string>> ignore_monitors;
     std::optional<bool>                     behind_windows;
+    std::optional<bool>                     lying_snow;
+    std::optional<double>                   snow_height_cm;
 
     /// Set by `--config FILE`; the caller decides what to do with it.
     std::optional<std::string>              config_path;

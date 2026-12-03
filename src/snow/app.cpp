@@ -22,6 +22,7 @@
 #include "logging.h"
 #include "renderer.h"
 #include "sprite_gdiplus.h"
+#include "window_scan.h"
 
 #include <shellapi.h>
 #include <wtsapi32.h>
@@ -39,6 +40,10 @@ namespace {
 
 const wchar_t * CONTROL_CLASS = L"WinSnowControl";
 
+// How often the window positions are read again; short enough that a pile
+// follows a dragged window, long enough that the scan stays unnoticeable.
+constexpr double WINDOW_SCAN_SECONDS = 0.1;
+
 /// One entry of the monitor enumeration.
 struct MonitorEntry
 {
@@ -46,6 +51,7 @@ struct MonitorEntry
     std::string  shortName;     ///< "DISPLAY1"
     RECT         work{};
     int          index{0};
+    int          dpi{96};
 };
 
 std::string wideToUtf8( const wchar_t * text )
@@ -87,6 +93,34 @@ std::string shortMonitorName( const std::string & name )
     return name.substr( position + 1 );
 }
 
+/// Effective DPI of a monitor. shcore.dll is looked up at run time so the
+/// engine does not depend on it being importable by the toolchain.
+int monitorDpi( HMONITOR monitor )
+{
+    using GetDpiForMonitorFn = HRESULT ( WINAPI * )( HMONITOR, int, UINT *, UINT * );
+
+    static const GetDpiForMonitorFn function = []() -> GetDpiForMonitorFn {
+        const HMODULE module = LoadLibraryW( L"shcore.dll" );
+
+        if( module == nullptr ) {
+            return nullptr;
+        }
+
+        return reinterpret_cast<GetDpiForMonitorFn>(
+            reinterpret_cast<void *>( GetProcAddress( module, "GetDpiForMonitor" ) ) );
+    }();
+
+    UINT dpiX = 0;
+    UINT dpiY = 0;
+
+    // 0 is MDT_EFFECTIVE_DPI.
+    if( function != nullptr && SUCCEEDED( function( monitor, 0, &dpiX, &dpiY ) ) && dpiX > 0 ) {
+        return static_cast<int>( dpiX );
+    }
+
+    return 96;
+}
+
 BOOL CALLBACK collectMonitor( HMONITOR monitor, HDC, LPRECT, LPARAM parameter )
 {
     auto * entries = reinterpret_cast<std::vector<MonitorEntry> *>( parameter );
@@ -103,6 +137,7 @@ BOOL CALLBACK collectMonitor( HMONITOR monitor, HDC, LPRECT, LPARAM parameter )
     entry.shortName = shortMonitorName( entry.name );
     entry.work = info.rcWork;
     entry.index = static_cast<int>( entries->size() );
+    entry.dpi = monitorDpi( monitor );
 
     entries->push_back( entry );
 
@@ -588,6 +623,7 @@ void SnowApp::createLayers()
 
         layer->name = entry.name;
         layer->shortName = entry.shortName;
+        layer->dpi = entry.dpi;
 
         layer->snow.setSeed( randomSeed() );
         layer->rain.setSeed( randomSeed() );
@@ -630,6 +666,8 @@ void SnowApp::configureLayer( MonitorLayer & layer )
     snowParams.speed = m_config.speed;
     snowParams.scale = m_config.scale;
     snowParams.patternCount = m_cache.count();
+    snowParams.lyingSnow = m_config.lying_snow && m_config.type == ParticleType::Snow;
+    snowParams.pileHeight = m_config.snow_height_cm / 2.54 * static_cast<double>( layer.dpi );
 
     layer.snow.configure( snowParams );
 
@@ -695,8 +733,44 @@ int SnowApp::firstHeight() const
     return m_layers.empty() ? 0 : m_layers.front()->overlay.height();
 }
 
+void SnowApp::updateLedges( double dt )
+{
+    m_scanElapsed += dt;
+
+    if( m_scanElapsed < WINDOW_SCAN_SECONDS ) {
+        return;
+    }
+
+    m_scanElapsed = 0.0;
+
+    const std::vector<WindowRect> windows = scanWindows();
+    std::vector<WindowRect> local;
+
+    for( auto & layer : m_layers ) {
+        const RECT & bounds = layer->overlay.bounds();
+
+        local.clear();
+
+        for( WindowRect rect : windows ) {
+            rect.left -= bounds.left;
+            rect.right -= bounds.left;
+            rect.top -= bounds.top;
+            rect.bottom -= bounds.top;
+            local.push_back( rect );
+        }
+
+        layer->snow.piles().setLedges( buildLedges( local, layer->overlay.width(),
+                                                    layer->overlay.height(),
+                                                    m_config.behind_windows ) );
+    }
+}
+
 void SnowApp::frame( double dt )
 {
+    if( m_config.type == ParticleType::Snow && m_config.lying_snow ) {
+        updateLedges( dt );
+    }
+
     for( auto & layer : m_layers ) {
         const int width = layer->overlay.width();
         const int height = layer->overlay.height();

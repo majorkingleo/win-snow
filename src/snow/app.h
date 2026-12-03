@@ -46,6 +46,7 @@ struct MonitorLayer
     RainEngine   rain;
     std::string  name;          ///< "\\.\DISPLAY1"
     std::string  shortName;     ///< "DISPLAY1"
+    int          dpi{96};       ///< effective DPI, to turn centimetres into pixels
 };
 
 /// Owns the overlays, the sprite cache, the simulations and the frame loop.
@@ -128,6 +129,7 @@ private:
     void destroyLayers();
 
     void configureLayer( MonitorLayer & layer );
+    void updateLedges( double dt );
     void frame( double dt );
 
     HINSTANCE                                  m_instance{nullptr};
@@ -142,6 +144,7 @@ private:
     HICON                                      m_trayIcon{nullptr};
     HMENU                                      m_trayMenu{nullptr};
     bool                                       m_started{false};
+    double                                     m_scanElapsed{1.0};
 };
 
 /// Window message the settings application broadcasts to ask the running

@@ -71,6 +71,8 @@ private:
     FXColorWell *      m_color{nullptr};
     FXTextField *      m_ignore{nullptr};
     FXCheckButton *    m_behind{nullptr};
+    FXCheckButton *    m_lying{nullptr};
+    FXRealSpinner *    m_height{nullptr};
     FXCheckButton *    m_autostart{nullptr};
     FXLabel *          m_status{nullptr};
 };

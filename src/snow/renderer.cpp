@@ -18,6 +18,7 @@
 */
 #include "renderer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -207,6 +208,63 @@ void renderRain( const RainEngine & engine,
     }
 }
 
+void renderPiles( const Piles & piles,
+                  std::uint32_t * buffer, int width, int height,
+                  std::uint32_t color )
+{
+    if( buffer == nullptr || width <= 0 || height <= 0 || !piles.enabled() ) {
+        return;
+    }
+
+    // Lying snow is nearly opaque; the top layer is a little see-through so
+    // the pile has a soft edge.
+    constexpr std::uint32_t PILE_ALPHA = 235u;
+
+    const std::uint32_t red   = ((color >> 16) & 0xFFu) * PILE_ALPHA / 255u;
+    const std::uint32_t green = ((color >>  8) & 0xFFu) * PILE_ALPHA / 255u;
+    const std::uint32_t blue  = ( color        & 0xFFu) * PILE_ALPHA / 255u;
+    const std::uint32_t pixel = (PILE_ALPHA << 24) | (red << 16) | (green << 8) | blue;
+
+    for( std::size_t index = 0; index < piles.ledgeCount(); ++index ) {
+        const Ledge & ledge = piles.ledge( index );
+        const int sink = (ledge.id != 0) ? 1 : 0;
+
+        for( const Span & span : ledge.visible ) {
+            const int first = std::max( span.first, 0 );
+            const int last = std::min( span.second, width );
+
+            for( int x = first; x < last; ++x ) {
+                const float pile = piles.height( index, x );
+
+                if( pile < 0.05f ) {
+                    continue;
+                }
+
+                const int whole = static_cast<int>( pile );
+
+                // The pile sinks one pixel into a window so no seam shows between
+                // the snow and the window edge. The piles are drawn first into a
+                // cleared buffer, so full rows can be stored without blending.
+                const int bottom = ledge.y + sink - 1;
+                const int top = std::max( bottom - whole + 1, 0 );
+
+                for( int row = std::min( bottom, height - 1 ); row >= top; --row ) {
+                    buffer[static_cast<std::size_t>( row ) * static_cast<std::size_t>( width )
+                           + static_cast<std::size_t>( x )] = pixel;
+                }
+
+                // The fractional part becomes a fainter layer on top.
+                const float rest = pile - static_cast<float>( whole );
+
+                if( rest >= 0.05f ) {
+                    blendPixel( buffer, width, height, x, bottom - whole, pixel,
+                                static_cast<std::uint32_t>( rest * 255.0f ) );
+                }
+            }
+        }
+    }
+}
+
 void render( const Engine & engine, SpriteCache & cache,
              std::uint32_t * buffer, int width, int height,
              std::uint32_t color )
@@ -216,6 +274,8 @@ void render( const Engine & engine, SpriteCache & cache,
     if( buffer == nullptr || width <= 0 || height <= 0 ) {
         return;
     }
+
+    renderPiles( engine.piles(), buffer, width, height, color );
 
     for( const Flake & flake : engine.flakes() ) {
         const Sprite & sprite = cache.get( flake.sprite, flake.scale, color );

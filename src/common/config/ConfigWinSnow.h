@@ -38,6 +38,9 @@ public:
     CONFIG_SIMPLE_DECLARE_STR( Color );
     CONFIG_SIMPLE_DECLARE_STR( IgnoreMonitors );
     CONFIG_SIMPLE_DECLARE_BOOL( BehindWindows );
+    CONFIG_SIMPLE_DECLARE_BOOL( LyingSnow );
+    ValueType<double> SnowHeight;
+    double getSnowHeight() const { return SnowHeight; }
     CONFIG_SIMPLE_DECLARE_STR( LogFile );
 
 public:

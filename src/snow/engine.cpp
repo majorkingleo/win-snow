@@ -39,6 +39,24 @@ constexpr double MAX_STEP_SECONDS = 0.10;
 // Depth range used for the per-flake shading in the renderer.
 constexpr std::uint8_t MAX_DEPTH = 250;
 
+// Snow shaken off a moved window. The flakes start with a random push in
+// every direction that leans upwards, are shaken by turbulence for a few
+// seconds and then fall like any other flake.
+constexpr double BLOWN_MIN_SPEED = 150.0;
+constexpr double BLOWN_SPEED_RANGE = 350.0;
+constexpr double BLOWN_INERTIA = 3.0;
+constexpr double BLOWN_MAX_INERTIA = 300.0;
+constexpr double BLOWN_MIN_LIFE = 2.0;
+constexpr double BLOWN_LIFE_RANGE = 3.0;
+constexpr double BLOWN_RELAX = 1.2;        // 1/s
+constexpr double BLOWN_TURBULENCE = 600.0; // px/s per square root of a second
+constexpr double BLOWN_FADE_SECONDS = 1.0; // turbulence dies down over this time
+constexpr double PI = 3.14159265358979323846;
+
+// Flakes on screen above the configured number; keeps a window that is
+// shaken again and again from flooding the screen.
+constexpr std::size_t MAX_EXTRA_FLAKES = 3000;
+
 } // namespace
 
 Engine::Engine( std::uint32_t seed )
@@ -76,6 +94,8 @@ void Engine::configure( const EngineParams & params )
     if( m_flakes.size() > static_cast<std::size_t>( m_params.maxParticles ) ) {
         m_flakes.resize( static_cast<std::size_t>( m_params.maxParticles ) );
     }
+
+    m_piles.configure( m_params.lyingSnow, m_params.scale, m_params.pileHeight );
 }
 
 void Engine::setSeed( std::uint32_t seed )
@@ -86,6 +106,7 @@ void Engine::setSeed( std::uint32_t seed )
 void Engine::reset()
 {
     m_flakes.clear();
+    m_piles.clear();
     m_spawnAccumulator = 0.0;
 }
 
@@ -127,6 +148,11 @@ void Engine::spawnOne( int width, int height )
         return;
     }
 
+    m_flakes.push_back( makeFlake( width ) );
+}
+
+Flake Engine::makeFlake( int width )
+{
     Flake flake;
 
     flake.x = uniform() * static_cast<double>( width );
@@ -148,6 +174,30 @@ void Engine::spawnOne( int width, int height )
         flake.sprite = patterns - 1;
     }
 
+    return flake;
+}
+
+void Engine::blow( const SnowRelease & release, int width )
+{
+    Flake flake = makeFlake( width );
+
+    flake.x = release.x + uniform() - 0.5;
+    flake.y = release.y - uniform() * release.height;
+
+    // Mostly upwards and sideways, a few flakes tumble down.
+    const double angle = (uniform() * 1.3 - 0.15) * PI;
+    const double push = BLOWN_MIN_SPEED + uniform() * BLOWN_SPEED_RANGE;
+
+    // The snow lags behind the window.
+    const double lagX = std::clamp( -release.moveX * BLOWN_INERTIA, -BLOWN_MAX_INERTIA, BLOWN_MAX_INERTIA );
+    const double lagY = std::clamp( -release.moveY * BLOWN_INERTIA, -BLOWN_MAX_INERTIA, BLOWN_MAX_INERTIA );
+
+    flake.targetDx = flake.dx;
+    flake.targetDy = flake.dy;
+    flake.dx = std::cos( angle ) * push + lagX;
+    flake.dy = -std::sin( angle ) * push + lagY;
+    flake.life = BLOWN_MIN_LIFE + uniform() * BLOWN_LIFE_RANGE;
+
     m_flakes.push_back( flake );
 }
 
@@ -161,6 +211,18 @@ void Engine::update( double dt, int width, int height )
         dt = MAX_STEP_SECONDS;
     }
 
+    // Snow shaken off moved windows takes off first.
+    {
+        const std::vector<SnowRelease> released = m_piles.takeReleased();
+        const std::size_t limit = static_cast<std::size_t>( m_params.maxParticles ) + MAX_EXTRA_FLAKES;
+
+        for( const SnowRelease & bit : released ) {
+            if( width > 0 && m_flakes.size() < limit ) {
+                blow( bit, width );
+            }
+        }
+    }
+
     // Move, then drop everything that left the area. Flakes leave through the
     // bottom; the sides only happen with drift, and those come back in at the
     // top like the ones that fell through.
@@ -168,14 +230,45 @@ void Engine::update( double dt, int width, int height )
     const bool wasFull = m_flakes.size() >= static_cast<std::size_t>( m_params.maxParticles );
 
     std::size_t kept = 0;
+    std::size_t landedCount = 0;
 
     for( std::size_t i = 0; i < m_flakes.size(); ++i ) {
         Flake & flake = m_flakes[i];
 
+        const double previousX = flake.x;
+        const double previousY = flake.y;
+
+        if( flake.life > 0.0 ) {
+            // Turbulence: random pushes that die down towards the end of the
+            // flight while the velocity settles on the normal fall.
+            flake.life -= dt;
+
+            if( flake.life <= 0.0 ) {
+                flake.life = 0.0;
+                flake.dx = flake.targetDx;
+                flake.dy = flake.targetDy;
+            } else {
+                const double relax = 1.0 - std::exp( -BLOWN_RELAX * dt );
+                const double shake = BLOWN_TURBULENCE * std::sqrt( dt ) *
+                                     std::min( 1.0, flake.life / BLOWN_FADE_SECONDS );
+
+                flake.dx += (flake.targetDx - flake.dx) * relax + (uniform() * 2.0 - 1.0) * shake;
+                flake.dy += (flake.targetDy - flake.dy) * relax + (uniform() * 2.0 - 1.0) * shake;
+            }
+        }
+
         flake.x += flake.dx * speed * dt;
         flake.y += flake.dy * speed * dt;
 
-        const bool inside = flake.x >= 0.0 && flake.y >= 0.0 &&
+        // A flake that lands is used up; it stays on as part of a pile.
+        const bool landed = m_piles.land( previousX, previousY, flake.x, flake.y );
+
+        if( landed ) {
+            ++landedCount;
+        }
+
+        const bool inside = !landed &&
+                            flake.x >= 0.0 && flake.y >= 0.0 &&
                             flake.x < static_cast<double>( width ) &&
                             flake.y < static_cast<double>( height );
 
@@ -205,7 +298,12 @@ void Engine::update( double dt, int width, int height )
     }
 
     // Still filling: add flakes at a fixed rate, independent of the frame rate,
-    // so the screen does not start with a wall of snow.
+    // so the screen does not start with a wall of snow. Flakes that landed are
+    // replaced at once, otherwise snow that piles up faster than the fill rate
+    // would thin the snowfall out.
+    for( ; landedCount > 0 && m_flakes.size() < target; --landedCount ) {
+        spawnOne( width, height );
+    }
     m_spawnAccumulator += m_params.spawnPerSecond * dt;
 
     while( m_spawnAccumulator >= 1.0 && m_flakes.size() < target ) {

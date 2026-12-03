@@ -60,6 +60,8 @@ PROJECT_SOURCES=(
   "$ROOT/src/common/config/ConfigGlobal.cc"
   "$ROOT/src/snow/flake.cpp"
   "$ROOT/src/snow/engine.cpp"
+  "$ROOT/src/snow/pile.cpp"
+  "$ROOT/src/snow/window_scan.cpp"
   "$ROOT/src/snow/renderer.cpp"
   "$ROOT/src/snow/rain.cpp"
   "$ROOT/src/snow/animator.cpp"

@@ -55,6 +55,7 @@ PROJECT_SOURCES=(
   "$ROOT/src/common/config/ConfigGlobal.cc"
   "$ROOT/src/snow/flake.cpp"
   "$ROOT/src/snow/engine.cpp"
+  "$ROOT/src/snow/pile.cpp"
   "$ROOT/src/snow/renderer.cpp"
   "$ROOT/src/snow/rain.cpp"
 )
@@ -64,10 +65,11 @@ declare -A TESTS=(
   [config_test]="$ROOT/src/common/config_test.cpp"
   [flake_test]="$ROOT/src/snow/flake_test.cpp"
   [engine_test]="$ROOT/src/snow/engine_test.cpp"
+  [pile_test]="$ROOT/src/snow/pile_test.cpp"
   [renderer_test]="$ROOT/src/snow/renderer_test.cpp"
   [rain_test]="$ROOT/src/snow/rain_test.cpp"
 )
-TEST_ORDER=(config_test flake_test engine_test renderer_test rain_test)
+TEST_ORDER=(config_test flake_test engine_test pile_test renderer_test rain_test)
 
 object_of() {
   echo "$BUILD/obj/$(echo "${1#${ROOT}/}" | tr '/' '_' | sed -E 's/\.(cc|cpp|c)$/.o/')"
