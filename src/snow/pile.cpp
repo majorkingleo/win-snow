@@ -275,10 +275,25 @@ float Piles::capAt( const Entry & entry, int column ) const
     return limit * std::sin( t * 1.57079633f );
 }
 
-void Piles::setLedges( const std::vector<Ledge> & ledges )
+void Piles::setLedges( const std::vector<Ledge> & ledges, const std::vector<WindowRect> * windows )
 {
     if( !m_enabled ) {
         return;
+    }
+
+    // Snow of a window that is gone flies off where it lay.
+    if( windows != nullptr ) {
+        for( const Entry & old : m_entries ) {
+            if( old.ledge.id == 0 ) {
+                continue;
+            }
+
+            const auto sameId = [&old]( const WindowRect & window ) { return window.id == old.ledge.id; };
+
+            if( std::none_of( windows->begin(), windows->end(), sameId ) ) {
+                release( old, 0, 0 );
+            }
+        }
     }
 
     std::vector<Entry> entries;

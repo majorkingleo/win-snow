@@ -223,6 +223,54 @@ void testPileFollowsWindow()
     checkEqual( piles.ledgeCount(), static_cast<std::size_t>( 1 ), "only the floor remains" );
 }
 
+void testClosedWindowFlushesSnow()
+{
+    wsn::Piles piles;
+    piles.configure( true, 1, 40.0 );
+
+    const std::vector<wsn::WindowRect> both = {
+        window( 7, 100, 300, 700, 500 ),
+        window( 8, 100, 50, 400, 200 ),
+    };
+
+    piles.setLedges( wsn::buildLedges( both, WIDTH, HEIGHT, false ), &both );
+
+    for( int round = 0; round < 10; ++round ) {
+        for( int x = 100; x < 700; ++x ) {
+            for( int i = 0; i < 40; ++i ) {
+                piles.land( x, 290.0, x, 301.0 );
+                piles.land( x, 40.0, x, 51.0 );
+            }
+        }
+    }
+
+    // Same windows again: nothing is shaken off.
+    piles.setLedges( wsn::buildLedges( both, WIDTH, HEIGHT, false ), &both );
+    check( piles.takeReleased().empty(), "windows that stay keep their snow" );
+
+    // Window 7 is closed.
+    const std::vector<wsn::WindowRect> rest = { window( 8, 100, 50, 400, 200 ) };
+    piles.setLedges( wsn::buildLedges( rest, WIDTH, HEIGHT, false ), &rest );
+
+    const std::vector<wsn::SnowRelease> released = piles.takeReleased();
+
+    bool onClosed = !released.empty();
+
+    for( const wsn::SnowRelease & bit : released ) {
+        onClosed = onClosed && bit.y == 300.0;
+    }
+
+    check( onClosed, "a closed window flushes its snow, and only its own" );
+
+    // A window that only gets covered does not flush; its ledge just goes.
+    const std::vector<wsn::WindowRect> covered = {
+        window( 9, 0, 0, WIDTH, HEIGHT ),
+        window( 8, 100, 50, 400, 200 ),
+    };
+    piles.setLedges( wsn::buildLedges( covered, WIDTH, HEIGHT, false ), &covered );
+    check( piles.takeReleased().empty(), "a covered window does not flush" );
+}
+
 void testMovedWindowShakesSnowOff()
 {
     wsn::Piles piles;
@@ -478,6 +526,7 @@ int main()
     testLanding();
     testPileFollowsWindow();
     testMovedWindowShakesSnowOff();
+    testClosedWindowFlushesSnow();
     testPileIsCapped();
     testCornersStayFree();
     testDisabledPiles();

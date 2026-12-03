@@ -761,7 +761,8 @@ void SnowApp::updateLedges( double dt )
 
         layer->snow.piles().setLedges( buildLedges( local, layer->overlay.width(),
                                                     layer->overlay.height(),
-                                                    m_config.behind_windows ) );
+                                                    m_config.behind_windows ),
+                                       &local );
     }
 }
 

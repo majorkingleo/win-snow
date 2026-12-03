@@ -97,8 +97,16 @@ public:
     /// Forgets every pile and every ledge.
     void clear();
 
-    /// Replaces the surfaces. Piles of ledges that are still there are kept.
-    void setLedges( const std::vector<Ledge> & ledges );
+    /// Replaces the surfaces. Piles of ledges that are still there are kept
+    /// unless their window moved.
+    ///
+    /// `windows` is every window currently on the layer, hidden or not. A
+    /// ledge that is gone while its window is not in the list belongs to a
+    /// window that was closed (or minimized), and its snow is flushed away. A
+    /// window that is only covered by others just loses its snow quietly. With
+    /// no list nothing is flushed.
+    void setLedges( const std::vector<Ledge> & ledges,
+                    const std::vector<WindowRect> * windows = nullptr );
 
     /// Tests a flake that moved from (`px`, `py`) to (`x`, `y`). When it hit a
     /// surface the snow is added to the pile and true is returned: the flake is
