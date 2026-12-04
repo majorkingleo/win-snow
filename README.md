@@ -10,6 +10,8 @@ Smooth, click-through, low CPU, in a single self-contained executable.
 - `wsnow-settings.exe` — a themed FOX 2 settings window. Optional; the tray
   falls back to opening `config.ini` when it is not installed.
 
+![WinSnow running over the Windows 11 desktop](screenshots/Screenshot1.jpg)
+
 License: **GPL-3.0-or-later**. The flake images come from xsnow, which is under
 the same license; see `NOTICE.md`.
 
