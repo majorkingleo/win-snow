@@ -64,3 +64,51 @@ copied config and logger code.
 (`fox-toolkit-phase2/.github/skills/`) as reference material for the FOX 2
 settings window, plus one skill documenting the serial2channel coding style the
 copied config/logger code follows.
+
+
+## Source layout
+
+```
+src/common/config.h/.cpp        Config, ConfigOverrides, INI load/save, CLI
+src/common/config/              Configfile2 engine + the [winsnow] section
+src/common/log/                 asynchronous file logger (not wired up yet)
+src/snow/flake.*                XPM parsing, sprite cache, tint and scale
+src/snow/engine.*               snow simulation
+src/snow/rain.*                 rain simulation
+src/snow/renderer.*             premultiplied ARGB blitting
+src/snow/overlay.*              the layered window and its DIB
+src/snow/animator.*             DwmFlush paced frame loop
+src/snow/app.*                  SnowApp: monitors, engines, tray, IPC
+src/snow/tray.*                 notification icon and menu
+src/snow/sprite_gdiplus.*       anti-aliased sprite pre-render
+src/settings/                   the FOX 2 settings window
+resources/pixmaps/              xsnow XPM images (GPL)
+scripts/                        build, test, icon and release scripts
+docs/PLAN.md                    the phase plan and what each phase proved
+```
+
+## How it works
+
+- Each monitor gets a `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
+  WS_EX_TOOLWINDOW | WS_EX_TOPMOST` popup over its work area, backed by a
+  top-down 32 bpp DIB of premultiplied ARGB and presented with
+  `UpdateLayeredWindow(..., ULW_ALPHA)`.
+- A render thread paces itself on `DwmFlush()`: the loop follows the monitor
+  refresh rate without a busy wait, and falls back to a 60 Hz `Sleep` budget
+  when no compositor is available.
+- The simulation is time based (seconds, so frame rate independent) with a
+  0.1 s step clamp, so a stalled or suspended process does not teleport flakes.
+- Flake sprites are pre-rendered once per `(pattern, scale, colour)` with GDI+
+  and cached; a frame is only a clear plus a few hundred sprite blits.
+- The engine parks itself while the session is locked, during suspend, and when
+  the tray menu pauses it.
+- FOX is used for the settings window only: it cannot give a per-pixel alpha,
+  click-through window, which is exactly what the overlay needs.
+
+## Known gaps
+
+- The asynchronous file logger copied from serial2channel is not wired up yet;
+  `wsnow.exe` logs to stderr and `OutputDebugString`.
+
+See `docs/PLAN.md` for the full step-by-step record.
+
