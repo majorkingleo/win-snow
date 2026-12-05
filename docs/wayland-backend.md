@@ -8,6 +8,14 @@ The goal is a first, testable cut: let the existing WinSnow snow/rain engine
 run on a Wayland desktop, drawn **behind** the normal windows, with clicks
 passing through, and with the same low CPU behaviour as ZSnoW.
 
+## Status
+
+- [x] Fix the two build blockers (section 3) — done.
+- [x] Build `build-wayland/wsnow-wayland` (section 5) — done.
+- [x] Smoke test snow and rain, 60 fps, ~2.5 % CPU (section 6) — done.
+- [x] FPS logging from the render path (section 4.3) — done.
+- [ ] Follow-ups in section 9 (HiDPI, hot-plug, `--behind-windows off`).
+
 ---
 
 ## 1. Background in two paragraphs

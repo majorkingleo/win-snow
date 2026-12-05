@@ -24,7 +24,9 @@
 // surface per output, wl_shm double buffering and frame callbacks for pacing.
 // There is no X11 and no per-frame pixmap copying.
 
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE   // memfd_create
+#endif
 
 #include "config.h"
 #include "engine.h"
@@ -112,6 +114,12 @@ struct App
     std::vector<std::unique_ptr<Output>> outputs;
     std::uint64_t frames = 0;
     bool running = true;
+
+    // Frame statistics, logged from the render path (which is where frames
+    // actually happen). The idle path in mainLoop only logs when nothing has
+    // been rendered for a while.
+    std::chrono::steady_clock::time_point statsSince = std::chrono::steady_clock::now();
+    std::uint64_t statsFrames = 0;
 };
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -350,6 +358,23 @@ void renderFrame( Output & output, std::uint32_t time )
     wl_surface_commit( output.surface );
 
     ++app.frames;
+
+    // The animation is driven by frame callbacks, so this is the only place
+    // that reliably sees every frame. Report the rate once every interval.
+    const auto now = std::chrono::steady_clock::now();
+    const double since = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             now - app.statsSince ).count() / 1000.0;
+
+    if( since >= STATS_INTERVAL_SECONDS ) {
+        if( since > 0.0 ) {
+            std::fprintf( stderr, "[wsnow] %.0f fps (%llu frames)\n",
+                          static_cast<double>( app.frames - app.statsFrames ) / since,
+                          static_cast<unsigned long long>( app.frames ) );
+        }
+
+        app.statsSince = now;
+        app.statsFrames = app.frames;
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -593,20 +618,18 @@ int mainLoop( App & app, int quitAfterMs )
         }
 
         if( pollResult == 0 ) {
-            // No Wayland traffic: either a stats tick or a quit-after check.
+            // The Wayland socket has been idle for the whole timeout. When the
+            // animation is running this never happens (frame callbacks keep it
+            // busy), so it means no frames are being delivered: report it once.
             wl_display_cancel_read( app.display );
 
             const auto now = std::chrono::steady_clock::now();
 
             if( quitAfterMs <= 0
                 && std::chrono::duration_cast<std::chrono::seconds>( now - lastStats ).count() >= STATS_INTERVAL_SECONDS ) {
-                const double seconds = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                           now - lastStats ).count() / 1000.0;
-
-                if( seconds > 0.0 ) {
-                    std::fprintf( stderr, "[wsnow] %.0f fps (%llu frames)\n",
-                                  static_cast<double>( app.frames - lastFrames ) / seconds,
-                                  static_cast<unsigned long long>( app.frames ) );
+                if( app.frames == lastFrames ) {
+                    std::fprintf( stderr, "[wsnow] no frames for %d s, still waiting for the compositor\n",
+                                  STATS_INTERVAL_SECONDS );
                 }
 
                 lastStats = now;

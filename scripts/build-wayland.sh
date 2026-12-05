@@ -49,6 +49,7 @@ WAYLAND_LIBS=$(pkg-config --libs wayland-client)
 
 INCLUDES=(
   -I "$ROOT/src"
+  -I "$ROOT/src/snow"
   -I "$ROOT/src/common"
   -I "$ROOT/src/common/config"
   -I "$ROOT/src/common/log"
