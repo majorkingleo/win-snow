@@ -1,6 +1,7 @@
 # Build output
 /build-win32/
 /build-native/
+/build-wayland/
 /dist/
 /tmp/
 *.o

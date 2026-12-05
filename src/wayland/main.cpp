@@ -1,0 +1,812 @@
+/* -copyright-
+# WinSnow: let it snow on your Windows desktop
+# Copyright (C) 2026 WinSnow contributors
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+#-endcopyright-
+*/
+// wsnow-wayland: a Wayland backend for the platform independent WinSnow engine.
+//
+// This is the Linux/Wayland equivalent of the Windows Overlay/Animator pair.
+// It reuses the same particle engines and software renderer, but presents the
+// result with the same technique ZSnoW uses: one wlr-layer-shell background
+// surface per output, wl_shm double buffering and frame callbacks for pacing.
+// There is no X11 and no per-frame pixmap copying.
+
+#define _GNU_SOURCE   // memfd_create
+
+#include "config.h"
+#include "engine.h"
+#include "flake.h"
+#include "rain.h"
+#include "renderer.h"
+
+#include <wayland-client.h>
+#include "xdg-shell-client-protocol.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
+
+#include <poll.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+#ifndef WINSNOW_RESOURCE_DIR
+#define WINSNOW_RESOURCE_DIR "."
+#endif
+
+namespace wsn {
+namespace wayland {
+namespace {
+
+constexpr std::uint32_t MAX_FRAME_STEP_MS = 250;
+constexpr int STATS_INTERVAL_SECONDS = 5;
+
+struct App;
+
+struct Output
+{
+    App * app = nullptr;
+    std::uint32_t registryName = 0;
+    std::uint32_t index = 0;
+    std::string name;
+    bool haveName = false;
+    bool configured = false;
+    bool started = false;
+
+    struct wl_output * wlOutput = nullptr;
+    struct wl_surface * surface = nullptr;
+    struct wl_region * inputRegion = nullptr;
+    struct zwlr_layer_surface_v1 * layerSurface = nullptr;
+    struct wl_callback * frameCallback = nullptr;
+
+    int width = 0;
+    int height = 0;
+
+    void * memory = nullptr;
+    std::size_t memorySize = 0;
+    int stride = 0;
+    struct wl_buffer * buffers[2] = {nullptr, nullptr};
+    bool busy[2] = {false, false};
+    int front = 0;
+
+    Engine snow;
+    RainEngine rain;
+
+    std::uint32_t lastTime = 0;
+    bool haveLastTime = false;
+};
+
+struct App
+{
+    struct wl_display * display = nullptr;
+    struct wl_registry * registry = nullptr;
+    struct wl_compositor * compositor = nullptr;
+    struct wl_shm * shm = nullptr;
+    struct zwlr_layer_shell_v1 * layerShell = nullptr;
+
+    Config config;
+    SpriteCache cache;
+
+    std::vector<std::unique_ptr<Output>> outputs;
+    std::uint64_t frames = 0;
+    bool running = true;
+};
+
+// ─────────────────────────────────────────────────────────────────────────
+// Small helpers
+
+std::string toLower( std::string text )
+{
+    for( char & c : text ) {
+        c = static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) );
+    }
+
+    return text;
+}
+
+bool isIgnored( const Config & config, const Output & output )
+{
+    const std::string indexText = std::to_string( output.index );
+    const std::string name = toLower( output.name );
+
+    for( const std::string & candidate : config.ignore_monitors ) {
+        const std::string lower = toLower( candidate );
+
+        if( lower == name || lower == indexText ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+std::uint32_t randomSeed()
+{
+    static std::random_device device;
+
+    const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+
+    return static_cast<std::uint32_t>(
+        now ^ (static_cast<long long>( device() ) << 17) ^ static_cast<long long>( ::getpid() ) );
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Forward declarations used by the listeners
+
+void requestFrame( Output & output );
+void renderFrame( Output & output, std::uint32_t time );
+void createLayerSurface( Output & output );
+
+// ─────────────────────────────────────────────────────────────────────────
+// wl_buffer release
+
+void bufferRelease( void * data, struct wl_buffer * buffer )
+{
+    auto * output = static_cast<Output *>( data );
+
+    if( buffer == output->buffers[0] ) {
+        output->busy[0] = false;
+    } else if( buffer == output->buffers[1] ) {
+        output->busy[1] = false;
+    }
+}
+
+const struct wl_buffer_listener bufferListener = { bufferRelease };
+
+// ─────────────────────────────────────────────────────────────────────────
+// wl_shm double buffering, mirroring ZSnoW's DoubleBuffer
+
+bool createBuffers( Output & output, int width, int height )
+{
+    // Drop the old buffers first; createBuffers is called on (re)configure.
+    for( struct wl_buffer * & buffer : output.buffers ) {
+        if( buffer != nullptr ) {
+            wl_buffer_destroy( buffer );
+            buffer = nullptr;
+        }
+    }
+
+    if( output.memory != nullptr ) {
+        munmap( output.memory, output.memorySize );
+        output.memory = nullptr;
+    }
+
+    output.memorySize = 0;
+    output.stride = 0;
+    output.busy[0] = output.busy[1] = false;
+    output.front = 0;
+
+    if( width <= 0 || height <= 0 ) {
+        return false;
+    }
+
+    const int stride = width * 4;
+    const std::size_t oneSize = static_cast<std::size_t>( stride ) * static_cast<std::size_t>( height );
+    const std::size_t totalSize = oneSize * 2;
+
+    const int fd = memfd_create( "wsnow", MFD_CLOEXEC );
+
+    if( fd < 0 ) {
+        std::fprintf( stderr, "[wsnow] memfd_create failed: %s\n", std::strerror( errno ) );
+        return false;
+    }
+
+    if( ftruncate( fd, static_cast<off_t>( totalSize ) ) != 0 ) {
+        std::fprintf( stderr, "[wsnow] ftruncate failed: %s\n", std::strerror( errno ) );
+        close( fd );
+        return false;
+    }
+
+    void * memory = mmap( nullptr, totalSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
+
+    if( memory == MAP_FAILED ) {
+        std::fprintf( stderr, "[wsnow] mmap failed: %s\n", std::strerror( errno ) );
+        close( fd );
+        return false;
+    }
+
+    std::memset( memory, 0, totalSize );
+
+    struct wl_shm_pool * pool = wl_shm_create_pool( output.app->shm, fd, static_cast<std::int32_t>( totalSize ) );
+    close( fd );
+
+    if( pool == nullptr ) {
+        std::fprintf( stderr, "[wsnow] wl_shm_create_pool failed\n" );
+        munmap( memory, totalSize );
+        return false;
+    }
+
+    struct wl_buffer * first =
+        wl_shm_pool_create_buffer( pool, 0, width, height, stride, WL_SHM_FORMAT_ARGB8888 );
+    struct wl_buffer * second =
+        wl_shm_pool_create_buffer( pool, static_cast<std::int32_t>( oneSize ),
+                                   width, height, stride, WL_SHM_FORMAT_ARGB8888 );
+    wl_shm_pool_destroy( pool );
+
+    if( first == nullptr || second == nullptr ) {
+        if( first != nullptr ) {
+            wl_buffer_destroy( first );
+        }
+
+        if( second != nullptr ) {
+            wl_buffer_destroy( second );
+        }
+
+        munmap( memory, totalSize );
+        std::fprintf( stderr, "[wsnow] wl_shm_pool_create_buffer failed\n" );
+        return false;
+    }
+
+    wl_buffer_add_listener( first, &bufferListener, &output );
+    wl_buffer_add_listener( second, &bufferListener, &output );
+
+    output.memory = memory;
+    output.memorySize = totalSize;
+    output.stride = stride;
+    output.buffers[0] = first;
+    output.buffers[1] = second;
+    output.busy[0] = output.busy[1] = false;
+    output.front = 0;
+
+    return true;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Frame pacing
+
+void frameDone( void * data, struct wl_callback * callback, std::uint32_t time )
+{
+    auto * output = static_cast<Output *>( data );
+
+    output->frameCallback = nullptr;
+    wl_callback_destroy( callback );
+
+    if( !output->app->running || !output->started ) {
+        return;
+    }
+
+    renderFrame( *output, time );
+}
+
+const struct wl_callback_listener frameListener = { frameDone };
+
+void requestFrame( Output & output )
+{
+    if( output.frameCallback != nullptr ) {
+        return;
+    }
+
+    output.frameCallback = wl_surface_frame( output.surface );
+    wl_callback_add_listener( output.frameCallback, &frameListener, &output );
+}
+
+void renderFrame( Output & output, std::uint32_t time )
+{
+    App & app = *output.app;
+
+    double dt = 0.0;
+
+    if( output.haveLastTime ) {
+        std::int32_t delta = static_cast<std::int32_t>( time - output.lastTime );
+
+        if( delta < 0 ) {
+            delta = 0;
+        }
+
+        if( delta > static_cast<std::int32_t>( MAX_FRAME_STEP_MS ) ) {
+            delta = static_cast<std::int32_t>( MAX_FRAME_STEP_MS );
+        }
+
+        dt = static_cast<double>( delta ) / 1000.0;
+    }
+
+    output.lastTime = time;
+    output.haveLastTime = true;
+
+    // The back buffer is free: the compositor released it before sending the
+    // frame callback for the front buffer.
+    const int back = 1 - output.front;
+    auto * pixels = reinterpret_cast<std::uint32_t *>(
+        reinterpret_cast<std::uint8_t *>( output.memory )
+        + static_cast<std::size_t>( back ) * static_cast<std::size_t>( output.stride ) * static_cast<std::size_t>( output.height ) );
+
+    if( app.config.type == ParticleType::Rain ) {
+        output.rain.update( dt, output.width, output.height );
+        renderRain( output.rain, pixels, output.width, output.height, app.config.color );
+    } else {
+        output.snow.update( dt, output.width, output.height );
+        render( output.snow, app.cache, pixels, output.width, output.height, app.config.color );
+    }
+
+    wl_surface_attach( output.surface, output.buffers[back], 0, 0 );
+    output.busy[back] = true;
+    output.front = back;
+
+    wl_surface_damage( output.surface, 0, 0, output.width, output.height );
+
+    requestFrame( output );
+    wl_surface_commit( output.surface );
+
+    ++app.frames;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// wlr_layer_shell
+
+void layerConfigure( void * data, struct zwlr_layer_surface_v1 * layerSurface,
+                     std::uint32_t serial, std::uint32_t width, std::uint32_t height )
+{
+    auto * output = static_cast<Output *>( data );
+
+    zwlr_layer_surface_v1_ack_configure( layerSurface, serial );
+
+    if( width == 0 || height == 0 ) {
+        return;
+    }
+
+    if( output->width == static_cast<int>( width )
+        && output->height == static_cast<int>( height )
+        && output->memory != nullptr ) {
+        return;
+    }
+
+    if( !createBuffers( *output, static_cast<int>( width ), static_cast<int>( height ) ) ) {
+        std::fprintf( stderr, "[wsnow] cannot create buffers for output %s\n", output->name.c_str() );
+        return;
+    }
+
+    output->width = static_cast<int>( width );
+    output->height = static_cast<int>( height );
+
+    if( !output->started ) {
+        output->started = true;
+
+        // Attach one buffer first; the frame callback cycle starts from there.
+        wl_surface_attach( output->surface, output->buffers[0], 0, 0 );
+        output->busy[0] = true;
+        output->front = 0;
+
+        requestFrame( *output );
+        wl_surface_commit( output->surface );
+    }
+}
+
+void layerClosed( void * data, struct zwlr_layer_surface_v1 * )
+{
+    auto * output = static_cast<Output *>( data );
+
+    std::fprintf( stderr, "[wsnow] output %s closed\n", output->name.c_str() );
+    output->started = false;
+}
+
+const struct zwlr_layer_surface_v1_listener layerSurfaceListener = {
+    layerConfigure,
+    layerClosed
+};
+
+void createLayerSurface( Output & output )
+{
+    App & app = *output.app;
+
+    output.surface = wl_compositor_create_surface( app.compositor );
+
+    // An empty input region makes the whole surface click-through.
+    output.inputRegion = wl_compositor_create_region( app.compositor );
+    wl_surface_set_input_region( output.surface, output.inputRegion );
+
+    output.layerSurface = zwlr_layer_shell_v1_get_layer_surface(
+        app.layerShell, output.surface, output.wlOutput,
+        ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, "wsnow" );
+
+    zwlr_layer_surface_v1_add_listener( output.layerSurface, &layerSurfaceListener, &output );
+    zwlr_layer_surface_v1_set_anchor( output.layerSurface,
+                                      ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+                                      | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+                                      | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+                                      | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT );
+    zwlr_layer_surface_v1_set_size( output.layerSurface, 0, 0 );
+    wl_surface_commit( output.surface );
+
+    std::fprintf( stderr, "[wsnow] layer surface created for output %s\n",
+                  output.name.empty() ? "(unnamed)" : output.name.c_str() );
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// wl_output
+
+void outputGeometry( void *, struct wl_output *, std::int32_t, std::int32_t,
+                     std::int32_t, std::int32_t, std::int32_t,
+                     const char *, const char *, std::int32_t )
+{
+}
+
+void outputMode( void *, struct wl_output *, std::uint32_t, std::int32_t, std::int32_t, std::int32_t )
+{
+}
+
+void outputDone( void * data, struct wl_output * )
+{
+    auto * output = static_cast<Output *>( data );
+
+    if( output->configured ) {
+        return;
+    }
+
+    output->configured = true;
+
+    if( isIgnored( output->app->config, *output ) ) {
+        std::fprintf( stderr, "[wsnow] ignoring output %s (index %u)\n",
+                      output->name.empty() ? "(unnamed)" : output->name.c_str(), output->index );
+        return;
+    }
+
+    createLayerSurface( *output );
+}
+
+void outputScale( void *, struct wl_output *, std::int32_t )
+{
+    // Deliberately unused for the first cut: the buffer is always created at
+    // the surface's logical size (buffer scale 1). On HiDPI outputs the
+    // compositor scales the buffer, which is slightly softer but still works.
+}
+
+void outputName( void * data, struct wl_output *, const char * name )
+{
+    auto * output = static_cast<Output *>( data );
+
+    output->name = (name != nullptr) ? name : "";
+    output->haveName = true;
+}
+
+void outputDescription( void *, struct wl_output *, const char * )
+{
+}
+
+const struct wl_output_listener outputListener = {
+    outputGeometry,
+    outputMode,
+    outputDone,
+    outputScale,
+    outputName,
+    outputDescription
+};
+
+// ─────────────────────────────────────────────────────────────────────────
+// wl_registry
+
+void registryGlobal( void * data, struct wl_registry * registry, std::uint32_t name,
+                     const char * interface, std::uint32_t version )
+{
+    auto * app = static_cast<App *>( data );
+
+    if( std::strcmp( interface, wl_compositor_interface.name ) == 0 ) {
+        app->compositor = static_cast<struct wl_compositor *>(
+            wl_registry_bind( registry, name, &wl_compositor_interface, std::min<std::uint32_t>( version, 6 ) ) );
+    } else if( std::strcmp( interface, wl_shm_interface.name ) == 0 ) {
+        app->shm = static_cast<struct wl_shm *>(
+            wl_registry_bind( registry, name, &wl_shm_interface, std::min<std::uint32_t>( version, 1 ) ) );
+    } else if( std::strcmp( interface, zwlr_layer_shell_v1_interface.name ) == 0 ) {
+        app->layerShell = static_cast<struct zwlr_layer_shell_v1 *>(
+            wl_registry_bind( registry, name, &zwlr_layer_shell_v1_interface, std::min<std::uint32_t>( version, 4 ) ) );
+    } else if( std::strcmp( interface, wl_output_interface.name ) == 0 ) {
+        auto output = std::make_unique<Output>();
+        output->app = app;
+        output->registryName = name;
+        output->index = static_cast<std::uint32_t>( app->outputs.size() );
+        output->wlOutput = static_cast<struct wl_output *>(
+            wl_registry_bind( registry, name, &wl_output_interface, std::min<std::uint32_t>( version, 4 ) ) );
+
+        wl_output_add_listener( output->wlOutput, &outputListener, output.get() );
+
+        app->outputs.push_back( std::move( output ) );
+    }
+}
+
+void registryRemove( void *, struct wl_registry *, std::uint32_t )
+{
+}
+
+const struct wl_registry_listener registryListener = {
+    registryGlobal,
+    registryRemove
+};
+
+// ─────────────────────────────────────────────────────────────────────────
+// Main loop (the Wayland equivalent of Animator + the message pump)
+
+int mainLoop( App & app, int quitAfterMs )
+{
+    const int fd = wl_display_get_fd( app.display );
+    const auto start = std::chrono::steady_clock::now();
+    auto lastStats = start;
+    std::uint64_t lastFrames = 0;
+
+    while( app.running ) {
+        // Drain anything already queued before blocking.
+        while( wl_display_prepare_read( app.display ) != 0 ) {
+            if( wl_display_dispatch_pending( app.display ) < 0 ) {
+                app.running = false;
+                break;
+            }
+        }
+
+        if( !app.running ) {
+            break;
+        }
+
+        wl_display_flush( app.display );
+
+        struct pollfd pollFd{};
+        pollFd.fd = fd;
+        pollFd.events = POLLIN;
+
+        int timeout = -1;
+
+        if( quitAfterMs > 0 ) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::steady_clock::now() - start ).count();
+            const long remaining = quitAfterMs - static_cast<long>( elapsed );
+
+            if( remaining <= 0 ) {
+                wl_display_cancel_read( app.display );
+                break;
+            }
+
+            timeout = static_cast<int>( std::min<long>( remaining, 1000 ) );
+        } else {
+            timeout = STATS_INTERVAL_SECONDS * 1000;
+        }
+
+        const int pollResult = poll( &pollFd, 1, timeout );
+
+        if( pollResult < 0 ) {
+            if( errno == EINTR ) {
+                wl_display_cancel_read( app.display );
+                continue;
+            }
+
+            std::fprintf( stderr, "[wsnow] poll failed: %s\n", std::strerror( errno ) );
+            wl_display_cancel_read( app.display );
+            break;
+        }
+
+        if( pollResult == 0 ) {
+            // No Wayland traffic: either a stats tick or a quit-after check.
+            wl_display_cancel_read( app.display );
+
+            const auto now = std::chrono::steady_clock::now();
+
+            if( quitAfterMs <= 0
+                && std::chrono::duration_cast<std::chrono::seconds>( now - lastStats ).count() >= STATS_INTERVAL_SECONDS ) {
+                const double seconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                           now - lastStats ).count() / 1000.0;
+
+                if( seconds > 0.0 ) {
+                    std::fprintf( stderr, "[wsnow] %.0f fps (%llu frames)\n",
+                                  static_cast<double>( app.frames - lastFrames ) / seconds,
+                                  static_cast<unsigned long long>( app.frames ) );
+                }
+
+                lastStats = now;
+                lastFrames = app.frames;
+            }
+
+            continue;
+        }
+
+        if( (pollFd.revents & (POLLIN | POLLERR | POLLHUP)) != 0 ) {
+            if( wl_display_read_events( app.display ) < 0 ) {
+                app.running = false;
+                break;
+            }
+
+            if( wl_display_dispatch_pending( app.display ) < 0 ) {
+                app.running = false;
+                break;
+            }
+        }
+    }
+
+    return 0;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+
+int run( int argc, char ** argv )
+{
+    ConfigOverrides overrides;
+
+    if( !parseArgs( argc, argv, overrides ) ) {
+        return 1;   // usage was printed, or the arguments were invalid
+    }
+
+    Config config;
+    const std::string configPath = overrides.config_path ? *overrides.config_path : defaultConfigPath();
+
+    if( !loadConfig( config, configPath ) ) {
+        std::fprintf( stderr, "[wsnow] configuration '%s' could not be read, using defaults\n",
+                      configPath.c_str() );
+    }
+
+    applyOverrides( config, overrides );
+
+    App app;
+    app.config = config;
+
+    const std::string pixmapDir = std::string( WINSNOW_RESOURCE_DIR ) + "/pixmaps";
+    std::string error;
+
+    if( !app.cache.load( pixmapDir, &error ) ) {
+        std::fprintf( stderr, "[wsnow] cannot load flake patterns from %s: %s\n",
+                      pixmapDir.c_str(), error.c_str() );
+        return 1;
+    }
+
+    std::fprintf( stderr, "[wsnow] loaded %d flake patterns\n", app.cache.count() );
+
+    app.display = wl_display_connect( nullptr );
+
+    if( app.display == nullptr ) {
+        std::fprintf( stderr, "[wsnow] cannot connect to the Wayland display\n" );
+        return 1;
+    }
+
+    app.registry = wl_display_get_registry( app.display );
+    wl_registry_add_listener( app.registry, &registryListener, &app );
+
+    if( wl_display_roundtrip( app.display ) < 0 ) {
+        std::fprintf( stderr, "[wsnow] Wayland roundtrip failed\n" );
+        return 1;
+    }
+
+    if( app.compositor == nullptr || app.shm == nullptr ) {
+        std::fprintf( stderr, "[wsnow] the compositor exposes no wl_compositor/wl_shm\n" );
+        return 1;
+    }
+
+    if( app.layerShell == nullptr ) {
+        std::fprintf( stderr, "[wsnow] the compositor does not support zwlr_layer_shell_v1 "
+                              "(needed to draw behind the windows)\n" );
+        return 1;
+    }
+
+    // Deliver the wl_output initial state (name, done, ...).
+    if( wl_display_roundtrip( app.display ) < 0 ) {
+        std::fprintf( stderr, "[wsnow] Wayland roundtrip failed\n" );
+        return 1;
+    }
+
+    if( app.outputs.empty() ) {
+        std::fprintf( stderr, "[wsnow] no outputs found\n" );
+        return 1;
+    }
+
+    std::fprintf( stderr, "[wsnow] %zu output(s), type=%s particles=%d speed=%.2f scale=%d color=%06X\n",
+                  app.outputs.size(), particleTypeName( config.type ), config.particles,
+                  config.speed, config.scale, config.color );
+
+    if( config.lying_snow ) {
+        std::fprintf( stderr, "[wsnow] note: lying snow is not implemented on Wayland yet\n" );
+    }
+
+    for( auto & output : app.outputs ) {
+        EngineParams snowParams;
+        snowParams.maxParticles = config.particles;
+        snowParams.speed = config.speed;
+        snowParams.scale = config.scale;
+        snowParams.patternCount = app.cache.count();
+        snowParams.lyingSnow = false;   // no window scan on Wayland yet
+        snowParams.pileHeight = 8.0;
+        output->snow.configure( snowParams );
+        output->snow.setSeed( randomSeed() );
+
+        RainParams rainParams;
+        rainParams.maxParticles = config.particles * 2;
+        rainParams.speed = config.speed;
+        output->rain.configure( rainParams );
+        output->rain.setSeed( randomSeed() );
+    }
+
+    const int quitAfterMs = overrides.quit_after_ms.value_or( -1 );
+    const int rc = mainLoop( app, quitAfterMs );
+
+    // Tear the layers down in reverse order so the surfaces go away cleanly.
+    for( auto & output : app.outputs ) {
+        if( output->frameCallback != nullptr ) {
+            wl_callback_destroy( output->frameCallback );
+            output->frameCallback = nullptr;
+        }
+
+        for( struct wl_buffer * & buffer : output->buffers ) {
+            if( buffer != nullptr ) {
+                wl_buffer_destroy( buffer );
+                buffer = nullptr;
+            }
+        }
+
+        if( output->memory != nullptr ) {
+            munmap( output->memory, output->memorySize );
+            output->memory = nullptr;
+        }
+
+        if( output->layerSurface != nullptr ) {
+            zwlr_layer_surface_v1_destroy( output->layerSurface );
+            output->layerSurface = nullptr;
+        }
+
+        if( output->inputRegion != nullptr ) {
+            wl_region_destroy( output->inputRegion );
+            output->inputRegion = nullptr;
+        }
+
+        if( output->surface != nullptr ) {
+            wl_surface_destroy( output->surface );
+            output->surface = nullptr;
+        }
+
+        if( output->wlOutput != nullptr ) {
+            wl_output_destroy( output->wlOutput );
+            output->wlOutput = nullptr;
+        }
+    }
+
+    app.outputs.clear();
+
+    if( app.layerShell != nullptr ) {
+        zwlr_layer_shell_v1_destroy( app.layerShell );
+        app.layerShell = nullptr;
+    }
+
+    if( app.shm != nullptr ) {
+        wl_shm_destroy( app.shm );
+        app.shm = nullptr;
+    }
+
+    if( app.compositor != nullptr ) {
+        wl_compositor_destroy( app.compositor );
+        app.compositor = nullptr;
+    }
+
+    if( app.registry != nullptr ) {
+        wl_registry_destroy( app.registry );
+        app.registry = nullptr;
+    }
+
+    if( app.display != nullptr ) {
+        wl_display_disconnect( app.display );
+        app.display = nullptr;
+    }
+
+    return rc;
+}
+
+} // namespace
+} // namespace wayland
+} // namespace wsn
+
+int main( int argc, char ** argv )
+{
+    return wsn::wayland::run( argc, argv );
+}
