@@ -47,6 +47,16 @@ wayland-scanner private-code "$WLR_XML" "$GEN/wlr-layer-shell-unstable-v1-protoc
 WAYLAND_CFLAGS=$(pkg-config --cflags wayland-client)
 WAYLAND_LIBS=$(pkg-config --libs wayland-client)
 
+# D-Bus is optional: used by the KWin script to push window rectangles.
+DBUS_CFLAGS=""
+DBUS_LIBS=""
+HAVE_DBUS=0
+if pkg-config --exists dbus-1; then
+  HAVE_DBUS=1
+  DBUS_CFLAGS=$(pkg-config --cflags dbus-1)
+  DBUS_LIBS=$(pkg-config --libs dbus-1)
+fi
+
 INCLUDES=(
   -I "$ROOT/src"
   -I "$ROOT/src/snow"
@@ -60,9 +70,12 @@ INCLUDES=(
   -I "$GEN"
 )
 
-CXXFLAGS=(-std=c++20 -O2 -g -Wall -Wextra -Wno-deprecated-declarations "${INCLUDES[@]}" $WAYLAND_CFLAGS)
+CXXFLAGS=(-std=c++20 -O2 -g -Wall -Wextra -Wno-deprecated-declarations "${INCLUDES[@]}" $WAYLAND_CFLAGS $DBUS_CFLAGS)
 CFLAGS=(-O2 -g -Wall "${INCLUDES[@]}" $WAYLAND_CFLAGS)
 DEFINES=(-DWINSNOW_RESOURCE_DIR="\"$ROOT/resources\"")
+if [ "$HAVE_DBUS" = "1" ]; then
+  DEFINES+=(-DWSN_HAVE_DBUS=1)
+fi
 
 # cpputils sources the config and logger layers need.
 CPPUTILS_SOURCES=(
@@ -93,6 +106,10 @@ PROJECT_SOURCES=(
   "$ROOT/src/wayland/window_provider.cpp"
   "$ROOT/src/wayland/provider_fifo.cpp"
 )
+
+if [ "$HAVE_DBUS" = "1" ]; then
+  PROJECT_SOURCES+=("$ROOT/src/wayland/provider_dbus.cpp")
+fi
 
 PROTOCOL_SOURCES=(
   "$GEN/xdg-shell-protocol.c"
@@ -139,7 +156,7 @@ done
 echo "== link wsnow-wayland"
 "$CXX" "${CXXFLAGS[@]}" "${DEFINES[@]}" -o "$BUILD/wsnow-wayland" \
   "${CPPUTILS_OBJECTS[@]}" "${PROJECT_OBJECTS[@]}" "${PROTOCOL_OBJECTS[@]}" \
-  $WAYLAND_LIBS
+  $WAYLAND_LIBS $DBUS_LIBS
 
 echo "== done"
 ls -l "$BUILD/wsnow-wayland"

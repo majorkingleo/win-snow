@@ -855,8 +855,10 @@ int mainLoop( App & app, int quitAfterMs )
         }
 
         // The window provider's own socket (FIFO, D-Bus; pull providers have
-        // none and are driven by tick() below).
-        if( providerFd >= 0 && (fds[1].revents & (POLLIN | POLLERR | POLLHUP)) != 0 ) {
+        // none and are driven by tick() below). It is pumped every iteration:
+        // libdbus can already have read a message into its queue (during a
+        // blocking call), so the socket alone is not a reliable trigger.
+        if( app.provider ) {
             app.provider->onReadable();
         }
 
