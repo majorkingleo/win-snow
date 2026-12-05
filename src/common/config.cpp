@@ -94,6 +94,24 @@ std::string formatColor( std::uint32_t color )
                           color & 0xFF );
 }
 
+bool parseWindowProvider( const std::string & text, std::string & provider )
+{
+    std::string lower;
+    lower.reserve( text.size() );
+
+    for( const char c : text ) {
+        lower.push_back( static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) ) );
+    }
+
+    if( lower == "auto" || lower == "none" || lower == "dbus" ||
+        lower == "fifo" || lower == "sway" || lower == "hyprland" ) {
+        provider = lower;
+        return true;
+    }
+
+    return false;
+}
+
 // ────────────────────────────────────────────────────────────────────────
 // Monitor list
 
@@ -220,6 +238,12 @@ bool loadConfig( Config & config, const std::string & path )
             config.snow_height_cm = 3.0;
         }
 
+        if( !parseWindowProvider( section.getWindowProvider(), config.window_provider ) ) {
+            std::cerr << "config: unknown WindowProvider '" << section.getWindowProvider()
+                      << "', using 'auto'" << std::endl;
+            config.window_provider = "auto";
+        }
+
         if( !parseColor( section.getColor(), config.color ) ) {
             std::cerr << "config: invalid Color '" << section.getColor() << "', using FFFFFF" << std::endl;
             config.color = 0x00FFFFFF;
@@ -279,6 +303,7 @@ bool saveConfig( const Config & config, const std::string & path )
         writeKey( "BehindWindows", config.behind_windows ? "true" : "false" );
         writeKey( "LyingSnow", config.lying_snow ? "true" : "false" );
         writeKey( "SnowHeight", Tools::x2s( config.snow_height_cm ) );
+        writeKey( "WindowProvider", config.window_provider );
         writeKey( "LogFile", have_log_file ? log_file.value : defaultLogPath() );
 
         ini.write();
@@ -296,7 +321,7 @@ bool saveConfig( const Config & config, const std::string & path )
 
 bool ConfigOverrides::empty() const
 {
-    return !type && !particles && !speed && !scale && !color && !ignore_monitors && !behind_windows && !lying_snow && !snow_height_cm;
+    return !type && !particles && !speed && !scale && !color && !ignore_monitors && !behind_windows && !lying_snow && !snow_height_cm && !window_provider;
 }
 
 namespace {
@@ -315,6 +340,7 @@ void printUsage( const char * program )
         << "  --behind-windows on|off draw behind the application windows\n"
         << "  --lying-snow on|off     snow lies on windows and on the floor\n"
         << "  --snow-height CM        highest pile of lying snow in centimetres\n"
+        << "  --window-provider NAME  auto|none|dbus|fifo|sway|hyprland (Wayland)\n"
         << "  --config FILE           use FILE instead of the default config\n"
         << "  --quit-after-ms N       quit after N milliseconds (test hook)\n"
         << "  --dump-sprites DIR      write the rendered sprites as PPM and exit\n"
@@ -402,6 +428,7 @@ bool parseArgs( int argc, char ** argv, ConfigOverrides & overrides )
                            option == "--behind-windows" ||
                            option == "--lying-snow" ||
                            option == "--snow-height" ||
+                           option == "--window-provider" ||
                            option == "--quit-after-ms" || option == "--dump-sprites";
 
         if( !known ) {
@@ -533,6 +560,19 @@ bool parseArgs( int argc, char ** argv, ConfigOverrides & overrides )
             overrides.snow_height_cm = height;
             continue;
         }
+
+        if( option == "--window-provider" ) {
+            std::string provider;
+
+            if( !parseWindowProvider( value, provider ) ) {
+                std::cerr << "error: --window-provider needs auto, none, dbus, fifo, sway or hyprland"
+                          << std::endl;
+                return false;
+            }
+
+            overrides.window_provider = provider;
+            continue;
+        }
     }
 
     return true;
@@ -549,4 +589,5 @@ void applyOverrides( Config & config, const ConfigOverrides & overrides )
     if( overrides.behind_windows ) config.behind_windows = *overrides.behind_windows;
     if( overrides.lying_snow ) config.lying_snow = *overrides.lying_snow;
     if( overrides.snow_height_cm ) config.snow_height_cm = *overrides.snow_height_cm;
+    if( overrides.window_provider ) config.window_provider = *overrides.window_provider;
 }

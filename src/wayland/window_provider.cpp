@@ -159,25 +159,42 @@ std::unique_ptr<WindowProvider> createWindowProvider( const Config & config, boo
         return nullptr;
     }
 
-    // Phase 1 only has the FIFO transport. Phase 2 adds D-Bus and Phase 4 the
-    // config selection; the fallbacks below keep this order stable.
+    const std::string & choice = config.window_provider;
+
+    if( choice == "none" ) {
+        return nullptr;
+    }
+
+    if( choice == "sway" || choice == "hyprland" ) {
+        // Phase 5 (docs/wayland-lying-snow.md) is not implemented yet.
+        std::fprintf( stderr, "[wsnow] window provider '%s' is not implemented yet\n",
+                      choice.c_str() );
+        return nullptr;
+    }
+
+    auto adopt = [enabled]( std::unique_ptr<WindowProvider> provider ) {
+        if( provider && enabled != nullptr ) {
+            *enabled = true;
+        }
+
+        return provider;
+    };
+
+    if( choice == "dbus" ) {
+        return adopt( createDbusProvider() );
+    }
+
+    if( choice == "fifo" ) {
+        return adopt( createFifoProvider() );
+    }
+
+    // "auto": prefer the push transport the KWin script uses, fall back to a
+    // FIFO that any producer can write.
     if( auto provider = createDbusProvider() ) {
-        if( enabled != nullptr ) {
-            *enabled = true;
-        }
-
-        return provider;
+        return adopt( std::move( provider ) );
     }
 
-    if( auto provider = createFifoProvider() ) {
-        if( enabled != nullptr ) {
-            *enabled = true;
-        }
-
-        return provider;
-    }
-
-    return nullptr;
+    return adopt( createFifoProvider() );
 }
 
 // Weak fallbacks so the transports can be compiled in or out independently.

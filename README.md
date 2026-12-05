@@ -74,5 +74,18 @@ scripts/build-wayland.sh   # -> build-wayland/wsnow-wayland
 build-wayland/wsnow-wayland --type snow --particles 150
 ```
 
-See `docs/wayland-backend.md` for the details and the remaining limitations
-(no tray icon, no lying snow on windows yet).
+Snow can lie on window tops too. On KWin, install the bundled KWin script once
+(it pushes window rectangles over D-Bus):
+
+```bash
+scripts/install-kwin-script.sh          # enable; --uninstall to remove
+```
+
+Elsewhere, any producer can push rectangles to
+`$XDG_RUNTIME_DIR/wsnow/ledges.fifo`, or select a transport with
+`--window-provider auto|none|dbus|fifo|sway|hyprland`. Because the surface is
+behind the windows by default, run with `--behind-windows off` to see piles
+sitting on top of windows.
+
+See `docs/wayland-backend.md` and `docs/wayland-lying-snow.md` for details and
+the remaining limitations (no tray icon yet; sway/Hyprland providers pending).

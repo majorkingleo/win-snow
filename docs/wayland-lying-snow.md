@@ -19,7 +19,7 @@ obtain the rectangles from a compositor that does not hand them out for free.
 - [x] Phase 1 — abstraction, snapshot format, FIFO transport, engine wiring.
 - [x] Phase 2 — D-Bus transport (libdbus-1, optional at build time).
 - [x] Phase 3 — KWin script deliverable + installer.
-- [ ] Phase 4 — config keys, docs.
+- [x] Phase 4 — config keys, docs.
 - [ ] Phase 5 (stretch) — sway / Hyprland pull providers.
 
 ---

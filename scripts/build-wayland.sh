@@ -120,12 +120,18 @@ object_of() {
   echo "$OBJ/$(echo "${1#${ROOT}/}" | tr '/' '_' | sed -E 's/\.(cc|cpp|c)$/.o/')"
 }
 
+# Headers are not tracked per object, so a changed header (a new config field,
+# say) rebuilds everything; a stale object would otherwise disagree about the
+# struct layout.
+NEWEST_HEADER=$(find "$ROOT/src" "$CPPUTILS" -name '*.h' -printf '%T@ %p\n' \
+  | sort -n | tail -1 | cut -d' ' -f2-)
+
 CPPUTILS_OBJECTS=()
 for source in "${CPPUTILS_SOURCES[@]}"; do
   object=$(object_of "$source")
   CPPUTILS_OBJECTS+=("$object")
 
-  if [ ! -f "$object" ] || [ "$source" -nt "$object" ]; then
+  if [ ! -f "$object" ] || [ "$source" -nt "$object" ] || [ "$NEWEST_HEADER" -nt "$object" ]; then
     echo "== compile ${source#${ROOT}/}"
     "$CXX" "${CXXFLAGS[@]}" "${DEFINES[@]}" -c "$source" -o "$object"
   fi
@@ -136,7 +142,7 @@ for source in "${PROJECT_SOURCES[@]}"; do
   object=$(object_of "$source")
   PROJECT_OBJECTS+=("$object")
 
-  if [ ! -f "$object" ] || [ "$source" -nt "$object" ]; then
+  if [ ! -f "$object" ] || [ "$source" -nt "$object" ] || [ "$NEWEST_HEADER" -nt "$object" ]; then
     echo "== compile ${source#${ROOT}/}"
     "$CXX" "${CXXFLAGS[@]}" "${DEFINES[@]}" -c "$source" -o "$object"
   fi

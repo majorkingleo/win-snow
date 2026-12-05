@@ -54,6 +54,10 @@ struct Config
 
     /// Highest a pile of lying snow may get, in centimetres on screen.
     double                   snow_height_cm{3.0};
+
+    /// Where window rectangles for lying snow come from on Wayland:
+    /// "auto", "none", "dbus", "fifo", "sway" or "hyprland".
+    std::string              window_provider{"auto"};
 };
 
 /// Values given on the command line; only the set members override the file.
@@ -68,6 +72,7 @@ struct ConfigOverrides
     std::optional<bool>                     behind_windows;
     std::optional<bool>                     lying_snow;
     std::optional<double>                   snow_height_cm;
+    std::optional<std::string>              window_provider;
 
     /// Set by `--config FILE`; the caller decides what to do with it.
     std::optional<std::string>              config_path;
@@ -103,6 +108,10 @@ bool saveConfig( const Config & config, const std::string & path );
 
 /// "AACCFF" -> 0x00AACCFF. Returns false for anything but six hex digits.
 bool parseColor( const std::string & text, std::uint32_t & color );
+
+/// Validates a window-provider name (auto, none, dbus, fifo, sway, hyprland)
+/// and lower-cases it. Returns false for anything else.
+bool parseWindowProvider( const std::string & text, std::string & provider );
 
 /// 0x00AACCFF -> "AACCFF".
 std::string formatColor( std::uint32_t color );

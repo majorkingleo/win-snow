@@ -41,6 +41,7 @@ public:
     CONFIG_SIMPLE_DECLARE_BOOL( LyingSnow );
     ValueType<double> SnowHeight;
     double getSnowHeight() const { return SnowHeight; }
+    CONFIG_SIMPLE_DECLARE_STR( WindowProvider );
     CONFIG_SIMPLE_DECLARE_STR( LogFile );
 
 public:

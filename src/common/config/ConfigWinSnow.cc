@@ -32,6 +32,7 @@ ConfigSectionWinSnow::ConfigSectionWinSnow( const std::string & name, Configfile
   BehindWindows( "BehindWindows", true ),
   LyingSnow( "LyingSnow", true ),
   SnowHeight( "SnowHeight", 3.0 ),
+  WindowProvider( "WindowProvider", "auto" ),
   LogFile( "LogFile", defaultLogPath() )
 {
     registerValue( &Type );
@@ -43,6 +44,7 @@ ConfigSectionWinSnow::ConfigSectionWinSnow( const std::string & name, Configfile
     registerValue( &BehindWindows );
     registerValue( &LyingSnow );
     registerValue( &SnowHeight );
+    registerValue( &WindowProvider );
     registerValue( &LogFile );
 }
 
