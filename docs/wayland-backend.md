@@ -18,8 +18,9 @@ passing through, and with the same low CPU behaviour as ZSnoW.
       scale=2 display to verify visually).
 - [x] Follow-up 9.3: output hot-plug and unplug — done.
 - [x] Follow-up 9.5: `--behind-windows off` chooses the OVERLAY layer — done.
-- [ ] Follow-up 9.4: lying snow on windows — still out of scope (no standard
-      Wayland protocol exposes toplevel rectangles).
+- [ ] Follow-up 9.4: lying snow on windows — see `docs/wayland-lying-snow.md`
+      (a window-provider abstraction; rectangles come from a KWin script over
+      D-Bus, since no standard Wayland protocol exposes them).
 
 Valgrind reports 0 memory errors over a full start/run/exit cycle.
 
@@ -262,7 +263,8 @@ implement them yet; just keep the boundary clean.
 - **Tray icon and menu** — Wayland has no global tray protocol; this needs a
   compositor-specific StatusNotifier/D-Bus implementation later.
 - **Lying snow on windows** — needs a Wayland equivalent of `window_scan.cpp`
-  (no standard protocol exposes all toplevel window rects). The engine is
+  (no standard protocol exposes all toplevel window rects). The plan for this
+  is in `docs/wayland-lying-snow.md`. The engine is
   already configured with `lyingSnow = false`.
 - **HiDPI buffer scale** — the surface uses buffer scale 1, so on `scale=2`
   outputs the compositor upscales the logical-size buffer (slightly soft but
