@@ -83,8 +83,11 @@ struct Output
     struct zwlr_layer_surface_v1 * layerSurface = nullptr;
     struct wl_callback * frameCallback = nullptr;
 
-    int width = 0;
+    int width = 0;      ///< surface-local (logical) size from the configure event
     int height = 0;
+    int pixelWidth = 0; ///< buffer size in device pixels, width * scale
+    int pixelHeight = 0;
+    int scale = 1;      ///< wl_output.scale / wl_surface buffer scale
 
     void * memory = nullptr;
     std::size_t memorySize = 0;
@@ -338,20 +341,24 @@ void renderFrame( Output & output, std::uint32_t time )
     const int back = 1 - output.front;
     auto * pixels = reinterpret_cast<std::uint32_t *>(
         reinterpret_cast<std::uint8_t *>( output.memory )
-        + static_cast<std::size_t>( back ) * static_cast<std::size_t>( output.stride ) * static_cast<std::size_t>( output.height ) );
+        + static_cast<std::size_t>( back ) * static_cast<std::size_t>( output.stride ) * static_cast<std::size_t>( output.pixelHeight ) );
 
+    // The engine runs in device pixels so a scale=2 output is as dense as a
+    // scale=1 one, matching the Windows physical-pixel overlays.
     if( app.config.type == ParticleType::Rain ) {
-        output.rain.update( dt, output.width, output.height );
-        renderRain( output.rain, pixels, output.width, output.height, app.config.color );
+        output.rain.update( dt, output.pixelWidth, output.pixelHeight );
+        renderRain( output.rain, pixels, output.pixelWidth, output.pixelHeight, app.config.color );
     } else {
-        output.snow.update( dt, output.width, output.height );
-        render( output.snow, app.cache, pixels, output.width, output.height, app.config.color );
+        output.snow.update( dt, output.pixelWidth, output.pixelHeight );
+        render( output.snow, app.cache, pixels, output.pixelWidth, output.pixelHeight, app.config.color );
     }
 
     wl_surface_attach( output.surface, output.buffers[back], 0, 0 );
     output.busy[back] = true;
     output.front = back;
 
+    // Damage is in surface-local (logical) coordinates; the buffer scale turns
+    // it into the full device-pixel buffer.
     wl_surface_damage( output.surface, 0, 0, output.width, output.height );
 
     requestFrame( output );
@@ -391,19 +398,25 @@ void layerConfigure( void * data, struct zwlr_layer_surface_v1 * layerSurface,
         return;
     }
 
+    const int scale = std::max( output->scale, 1 );
+    const int pixelWidth = static_cast<int>( width ) * scale;
+    const int pixelHeight = static_cast<int>( height ) * scale;
+
     if( output->width == static_cast<int>( width )
         && output->height == static_cast<int>( height )
         && output->memory != nullptr ) {
         return;
     }
 
-    if( !createBuffers( *output, static_cast<int>( width ), static_cast<int>( height ) ) ) {
+    if( !createBuffers( *output, pixelWidth, pixelHeight ) ) {
         std::fprintf( stderr, "[wsnow] cannot create buffers for output %s\n", output->name.c_str() );
         return;
     }
 
     output->width = static_cast<int>( width );
     output->height = static_cast<int>( height );
+    output->pixelWidth = pixelWidth;
+    output->pixelHeight = pixelHeight;
 
     if( !output->started ) {
         output->started = true;
@@ -437,6 +450,10 @@ void createLayerSurface( Output & output )
 
     output.surface = wl_compositor_create_surface( app.compositor );
 
+    // Tell the compositor that the buffer is in device pixels, so a scale=2
+    // output gets a crisp 2x buffer instead of an upscaled logical one.
+    wl_surface_set_buffer_scale( output.surface, std::max( output.scale, 1 ) );
+
     // An empty input region makes the whole surface click-through.
     output.inputRegion = wl_compositor_create_region( app.compositor );
     wl_surface_set_input_region( output.surface, output.inputRegion );
@@ -460,8 +477,9 @@ void createLayerSurface( Output & output )
     zwlr_layer_surface_v1_set_size( output.layerSurface, 0, 0 );
     wl_surface_commit( output.surface );
 
-    std::fprintf( stderr, "[wsnow] layer surface created for output %s\n",
-                  output.name.empty() ? "(unnamed)" : output.name.c_str() );
+    std::fprintf( stderr, "[wsnow] layer surface created for output %s (scale %d)\n",
+                  output.name.empty() ? "(unnamed)" : output.name.c_str(),
+                  std::max( output.scale, 1 ) );
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -496,11 +514,13 @@ void outputDone( void * data, struct wl_output * )
     createLayerSurface( *output );
 }
 
-void outputScale( void *, struct wl_output *, std::int32_t )
+void outputScale( void * data, struct wl_output *, std::int32_t factor )
 {
-    // Deliberately unused for the first cut: the buffer is always created at
-    // the surface's logical size (buffer scale 1). On HiDPI outputs the
-    // compositor scales the buffer, which is slightly softer but still works.
+    auto * output = static_cast<Output *>( data );
+
+    // wl_output.scale arrives before the initial done event, so this is known
+    // when the layer surface and its buffers are created.
+    output->scale = (factor > 0) ? factor : 1;
 }
 
 void outputName( void * data, struct wl_output *, const char * name )
