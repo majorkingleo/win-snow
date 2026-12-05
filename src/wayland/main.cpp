@@ -169,6 +169,8 @@ std::uint32_t randomSeed()
 void requestFrame( Output & output );
 void renderFrame( Output & output, std::uint32_t time );
 void createLayerSurface( Output & output );
+void configureOutput( Output & output );
+void destroyOutput( Output & output );
 
 // ─────────────────────────────────────────────────────────────────────────
 // wl_buffer release
@@ -545,6 +547,73 @@ const struct wl_output_listener outputListener = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────
+// Per-output engine setup and teardown
+
+void configureOutput( Output & output )
+{
+    const Config & config = output.app->config;
+
+    EngineParams snowParams;
+    snowParams.maxParticles = config.particles;
+    snowParams.speed = config.speed;
+    snowParams.scale = config.scale;
+    snowParams.patternCount = output.app->cache.count();
+    snowParams.lyingSnow = false;   // no window scan on Wayland yet
+    snowParams.pileHeight = 8.0;
+    output.snow.configure( snowParams );
+    output.snow.setSeed( randomSeed() );
+
+    RainParams rainParams;
+    rainParams.maxParticles = config.particles * 2;
+    rainParams.speed = config.speed;
+    output.rain.configure( rainParams );
+    output.rain.setSeed( randomSeed() );
+}
+
+void destroyOutput( Output & output )
+{
+    if( output.frameCallback != nullptr ) {
+        wl_callback_destroy( output.frameCallback );
+        output.frameCallback = nullptr;
+    }
+
+    for( struct wl_buffer * & buffer : output.buffers ) {
+        if( buffer != nullptr ) {
+            wl_buffer_destroy( buffer );
+            buffer = nullptr;
+        }
+    }
+
+    if( output.memory != nullptr ) {
+        munmap( output.memory, output.memorySize );
+        output.memory = nullptr;
+    }
+
+    if( output.layerSurface != nullptr ) {
+        zwlr_layer_surface_v1_destroy( output.layerSurface );
+        output.layerSurface = nullptr;
+    }
+
+    if( output.inputRegion != nullptr ) {
+        wl_region_destroy( output.inputRegion );
+        output.inputRegion = nullptr;
+    }
+
+    if( output.surface != nullptr ) {
+        wl_surface_destroy( output.surface );
+        output.surface = nullptr;
+    }
+
+    if( output.wlOutput != nullptr ) {
+        wl_output_destroy( output.wlOutput );
+        output.wlOutput = nullptr;
+    }
+
+    output.started = false;
+    output.configured = false;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
 // wl_registry
 
 void registryGlobal( void * data, struct wl_registry * registry, std::uint32_t name,
@@ -571,12 +640,27 @@ void registryGlobal( void * data, struct wl_registry * registry, std::uint32_t n
 
         wl_output_add_listener( output->wlOutput, &outputListener, output.get() );
 
+        // Configure now so an output that is plugged in while the animation
+        // runs (or one found at startup) has the right engine settings.
+        configureOutput( *output );
+
         app->outputs.push_back( std::move( output ) );
     }
 }
 
-void registryRemove( void *, struct wl_registry *, std::uint32_t )
+void registryRemove( void * data, struct wl_registry *, std::uint32_t name )
 {
+    auto * app = static_cast<App *>( data );
+
+    for( auto it = app->outputs.begin(); it != app->outputs.end(); ++it ) {
+        if( ( *it )->registryName != name ) {
+            continue;
+        }
+
+        destroyOutput( **it );
+        app->outputs.erase( it );
+        return;
+    }
 }
 
 const struct wl_registry_listener registryListener = {
@@ -761,65 +845,12 @@ int run( int argc, char ** argv )
         std::fprintf( stderr, "[wsnow] note: lying snow is not implemented on Wayland yet\n" );
     }
 
-    for( auto & output : app.outputs ) {
-        EngineParams snowParams;
-        snowParams.maxParticles = config.particles;
-        snowParams.speed = config.speed;
-        snowParams.scale = config.scale;
-        snowParams.patternCount = app.cache.count();
-        snowParams.lyingSnow = false;   // no window scan on Wayland yet
-        snowParams.pileHeight = 8.0;
-        output->snow.configure( snowParams );
-        output->snow.setSeed( randomSeed() );
-
-        RainParams rainParams;
-        rainParams.maxParticles = config.particles * 2;
-        rainParams.speed = config.speed;
-        output->rain.configure( rainParams );
-        output->rain.setSeed( randomSeed() );
-    }
-
     const int quitAfterMs = overrides.quit_after_ms.value_or( -1 );
     const int rc = mainLoop( app, quitAfterMs );
 
     // Tear the layers down in reverse order so the surfaces go away cleanly.
     for( auto & output : app.outputs ) {
-        if( output->frameCallback != nullptr ) {
-            wl_callback_destroy( output->frameCallback );
-            output->frameCallback = nullptr;
-        }
-
-        for( struct wl_buffer * & buffer : output->buffers ) {
-            if( buffer != nullptr ) {
-                wl_buffer_destroy( buffer );
-                buffer = nullptr;
-            }
-        }
-
-        if( output->memory != nullptr ) {
-            munmap( output->memory, output->memorySize );
-            output->memory = nullptr;
-        }
-
-        if( output->layerSurface != nullptr ) {
-            zwlr_layer_surface_v1_destroy( output->layerSurface );
-            output->layerSurface = nullptr;
-        }
-
-        if( output->inputRegion != nullptr ) {
-            wl_region_destroy( output->inputRegion );
-            output->inputRegion = nullptr;
-        }
-
-        if( output->surface != nullptr ) {
-            wl_surface_destroy( output->surface );
-            output->surface = nullptr;
-        }
-
-        if( output->wlOutput != nullptr ) {
-            wl_output_destroy( output->wlOutput );
-            output->wlOutput = nullptr;
-        }
+        destroyOutput( *output );
     }
 
     app.outputs.clear();
