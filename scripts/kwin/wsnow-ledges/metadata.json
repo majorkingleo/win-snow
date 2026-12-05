@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Id": "wsnow-ledges",
+        "Name": "WinSnow ledges",
+        "Description": "Pushes window rectangles to WinSnow for lying snow",
+        "Version": "1.0",
+        "License": "GPL-3.0-or-later",
+        "EnabledByDefault": false
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}
