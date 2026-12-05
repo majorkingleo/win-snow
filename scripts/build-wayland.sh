@@ -90,6 +90,8 @@ PROJECT_SOURCES=(
   "$ROOT/src/snow/renderer.cpp"
   "$ROOT/src/snow/rain.cpp"
   "$ROOT/src/wayland/main.cpp"
+  "$ROOT/src/wayland/window_provider.cpp"
+  "$ROOT/src/wayland/provider_fifo.cpp"
 )
 
 PROTOCOL_SOURCES=(

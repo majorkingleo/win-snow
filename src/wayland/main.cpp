@@ -33,6 +33,7 @@
 #include "flake.h"
 #include "rain.h"
 #include "renderer.h"
+#include "window_provider.h"
 
 #include <wayland-client.h>
 #include "xdg-shell-client-protocol.h"
@@ -45,6 +46,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -89,6 +91,15 @@ struct Output
     int pixelHeight = 0;
     int scale = 1;      ///< wl_output.scale / wl_surface buffer scale
 
+    // Placement and DPI, used to translate global window rectangles into this
+    // output's layer coordinates and to turn centimetres into pixels.
+    int outX = 0;               ///< wl_output.geometry x (global, logical)
+    int outY = 0;
+    int physicalWidthMm = 0;
+    int physicalHeightMm = 0;
+    int modeWidth = 0;          ///< current mode width in device pixels
+    int modeHeight = 0;
+
     void * memory = nullptr;
     std::size_t memorySize = 0;
     int stride = 0;
@@ -117,6 +128,12 @@ struct App
     std::vector<std::unique_ptr<Output>> outputs;
     std::uint64_t frames = 0;
     bool running = true;
+
+    /// Window rectangles for lying snow; null when the feature is off or no
+    /// transport is available.
+    std::unique_ptr<WindowProvider> provider;
+    std::vector<WindowRect>         lastWindows;
+    bool                            haveWindows{false};
 
     // Frame statistics, logged from the render path (which is where frames
     // actually happen). The idle path in mainLoop only logs when nothing has
@@ -487,14 +504,30 @@ void createLayerSurface( Output & output )
 // ─────────────────────────────────────────────────────────────────────────
 // wl_output
 
-void outputGeometry( void *, struct wl_output *, std::int32_t, std::int32_t,
-                     std::int32_t, std::int32_t, std::int32_t,
-                     const char *, const char *, std::int32_t )
+void outputGeometry( void * data, struct wl_output *,
+                     std::int32_t x, std::int32_t y,
+                     std::int32_t physicalWidth, std::int32_t physicalHeight,
+                     std::int32_t, const char *, const char *, std::int32_t )
 {
+    auto * output = static_cast<Output *>( data );
+
+    output->outX = x;
+    output->outY = y;
+    output->physicalWidthMm = physicalWidth;
+    output->physicalHeightMm = physicalHeight;
 }
 
-void outputMode( void *, struct wl_output *, std::uint32_t, std::int32_t, std::int32_t, std::int32_t )
+void outputMode( void * data, struct wl_output *, std::uint32_t flags,
+                 std::int32_t width, std::int32_t height, std::int32_t )
 {
+    if( (flags & WL_OUTPUT_MODE_CURRENT) == 0 ) {
+        return;
+    }
+
+    auto * output = static_cast<Output *>( data );
+
+    output->modeWidth = width;
+    output->modeHeight = height;
 }
 
 void outputDone( void * data, struct wl_output * )
@@ -549,17 +582,32 @@ const struct wl_output_listener outputListener = {
 // ─────────────────────────────────────────────────────────────────────────
 // Per-output engine setup and teardown
 
+/// Device pixels per inch, from the current mode and the physical size. Falls
+/// back to 96 when the compositor does not report a physical size.
+double outputDpi( const Output & output )
+{
+    if( output.physicalWidthMm > 0 && output.modeWidth > 0 ) {
+        return static_cast<double>( output.modeWidth ) * 25.4
+             / static_cast<double>( output.physicalWidthMm );
+    }
+
+    return 96.0;
+}
+
 void configureOutput( Output & output )
 {
     const Config & config = output.app->config;
+
+    const bool lying = config.lying_snow && config.type == ParticleType::Snow;
 
     EngineParams snowParams;
     snowParams.maxParticles = config.particles;
     snowParams.speed = config.speed;
     snowParams.scale = config.scale;
     snowParams.patternCount = output.app->cache.count();
-    snowParams.lyingSnow = false;   // no window scan on Wayland yet
-    snowParams.pileHeight = 8.0;
+    snowParams.lyingSnow = lying;
+    // centimetres -> inches -> device pixels, like the Windows build.
+    snowParams.pileHeight = std::max( 1.0, config.snow_height_cm / 2.54 * outputDpi( output ) );
     output.snow.configure( snowParams );
     output.snow.setSeed( randomSeed() );
 
@@ -568,6 +616,59 @@ void configureOutput( Output & output )
     rainParams.speed = config.speed;
     output.rain.configure( rainParams );
     output.rain.setSeed( randomSeed() );
+}
+
+/// Feeds a global window snapshot to every output's pile model, translating the
+/// rectangles into that output's layer-local device pixels first.
+void updateLedges( App & app, const std::vector<WindowRect> & globalWindows )
+{
+    if( !app.config.lying_snow || app.config.type != ParticleType::Snow ) {
+        return;
+    }
+
+    for( auto & output : app.outputs ) {
+        std::vector<WindowRect> local;
+        local.reserve( globalWindows.size() );
+
+        const int scale = std::max( output->scale, 1 );
+
+        for( const WindowRect & window : globalWindows ) {
+            WindowRect rect;
+            rect.id = window.id;
+            rect.left   = static_cast<int>( std::lround( ( window.left   - output->outX ) * scale ) );
+            rect.top    = static_cast<int>( std::lround( ( window.top    - output->outY ) * scale ) );
+            rect.right  = static_cast<int>( std::lround( ( window.right  - output->outX ) * scale ) );
+            rect.bottom = static_cast<int>( std::lround( ( window.bottom - output->outY ) * scale ) );
+
+            if( rect.right <= 0 || rect.bottom <= 0 ||
+                rect.left >= output->pixelWidth || rect.top >= output->pixelHeight ) {
+                continue;   // fully off this output
+            }
+
+            local.push_back( rect );
+        }
+
+        std::vector<Ledge> ledges = buildLedges( local, output->pixelWidth,
+                                                 output->pixelHeight,
+                                                 app.config.behind_windows );
+        output->snow.piles().setLedges( ledges, &local );
+    }
+}
+
+/// Pulls any new snapshot from the provider and feeds it to the outputs.
+void drainProvider( App & app )
+{
+    if( !app.provider ) {
+        return;
+    }
+
+    WindowSnapshot snapshot;
+
+    if( app.provider->takeSnapshot( snapshot ) ) {
+        app.lastWindows = std::move( snapshot.windows );
+        app.haveWindows = true;
+        updateLedges( app, app.lastWindows );
+    }
 }
 
 void destroyOutput( Output & output )
@@ -674,7 +775,9 @@ const struct wl_registry_listener registryListener = {
 int mainLoop( App & app, int quitAfterMs )
 {
     const int fd = wl_display_get_fd( app.display );
+    const int providerFd = app.provider ? app.provider->pollFd() : -1;
     const auto start = std::chrono::steady_clock::now();
+    auto lastTick = start;
     auto lastStats = start;
     std::uint64_t lastFrames = 0;
 
@@ -693,9 +796,17 @@ int mainLoop( App & app, int quitAfterMs )
 
         wl_display_flush( app.display );
 
-        struct pollfd pollFd{};
-        pollFd.fd = fd;
-        pollFd.events = POLLIN;
+        struct pollfd fds[2] = {};
+        int count = 0;
+        fds[count].fd = fd;
+        fds[count].events = POLLIN;
+        ++count;
+
+        if( providerFd >= 0 ) {
+            fds[count].fd = providerFd;
+            fds[count].events = POLLIN;
+            ++count;
+        }
 
         int timeout = -1;
 
@@ -714,7 +825,7 @@ int mainLoop( App & app, int quitAfterMs )
             timeout = STATS_INTERVAL_SECONDS * 1000;
         }
 
-        const int pollResult = poll( &pollFd, 1, timeout );
+        const int pollResult = poll( fds, count, timeout );
 
         if( pollResult < 0 ) {
             if( errno == EINTR ) {
@@ -727,12 +838,39 @@ int mainLoop( App & app, int quitAfterMs )
             break;
         }
 
+        // The Wayland socket. When it did not fire we still hold the read lock
+        // and have to release it before the next prepare_read().
+        if( (fds[0].revents & (POLLIN | POLLERR | POLLHUP)) != 0 ) {
+            if( wl_display_read_events( app.display ) < 0 ) {
+                app.running = false;
+                break;
+            }
+
+            if( wl_display_dispatch_pending( app.display ) < 0 ) {
+                app.running = false;
+                break;
+            }
+        } else {
+            wl_display_cancel_read( app.display );
+        }
+
+        // The window provider's own socket (FIFO, D-Bus; pull providers have
+        // none and are driven by tick() below).
+        if( providerFd >= 0 && (fds[1].revents & (POLLIN | POLLERR | POLLHUP)) != 0 ) {
+            app.provider->onReadable();
+        }
+
+        if( pollResult == 0 && app.provider ) {
+            const auto now = std::chrono::steady_clock::now();
+            const double dt = std::chrono::duration<double>( now - lastTick ).count();
+            lastTick = now;
+            app.provider->tick( dt );
+        }
+
         if( pollResult == 0 ) {
-            // The Wayland socket has been idle for the whole timeout. When the
+            // The sockets have been idle for the whole timeout. When the
             // animation is running this never happens (frame callbacks keep it
             // busy), so it means no frames are being delivered: report it once.
-            wl_display_cancel_read( app.display );
-
             const auto now = std::chrono::steady_clock::now();
 
             if( quitAfterMs <= 0
@@ -745,21 +883,9 @@ int mainLoop( App & app, int quitAfterMs )
                 lastStats = now;
                 lastFrames = app.frames;
             }
-
-            continue;
         }
 
-        if( (pollFd.revents & (POLLIN | POLLERR | POLLHUP)) != 0 ) {
-            if( wl_display_read_events( app.display ) < 0 ) {
-                app.running = false;
-                break;
-            }
-
-            if( wl_display_dispatch_pending( app.display ) < 0 ) {
-                app.running = false;
-                break;
-            }
-        }
+        drainProvider( app );
     }
 
     return 0;
@@ -841,8 +967,16 @@ int run( int argc, char ** argv )
                   config.speed, config.scale, config.color,
                   config.behind_windows ? "background" : "overlay" );
 
-    if( config.lying_snow ) {
-        std::fprintf( stderr, "[wsnow] note: lying snow is not implemented on Wayland yet\n" );
+    if( config.lying_snow && config.type == ParticleType::Snow ) {
+        bool enabled = false;
+        app.provider = createWindowProvider( config, &enabled );
+
+        if( app.provider ) {
+            std::fprintf( stderr, "[wsnow] window provider: %s\n", app.provider->name() );
+        } else {
+            std::fprintf( stderr, "[wsnow] lying snow requested but no window provider is "
+                                  "available; snow falls without piles\n" );
+        }
     }
 
     const int quitAfterMs = overrides.quit_after_ms.value_or( -1 );
