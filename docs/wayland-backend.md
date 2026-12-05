@@ -14,7 +14,14 @@ passing through, and with the same low CPU behaviour as ZSnoW.
 - [x] Build `build-wayland/wsnow-wayland` (section 5) — done.
 - [x] Smoke test snow and rain, 60 fps, ~2.5 % CPU (section 6) — done.
 - [x] FPS logging from the render path (section 4.3) — done.
-- [ ] Follow-ups in section 9 (HiDPI, hot-plug, `--behind-windows off`).
+- [x] Follow-up 9.2: HiDPI buffer scale — done (code-complete, needs a
+      scale=2 display to verify visually).
+- [x] Follow-up 9.3: output hot-plug and unplug — done.
+- [x] Follow-up 9.5: `--behind-windows off` chooses the OVERLAY layer — done.
+- [ ] Follow-up 9.4: lying snow on windows — still out of scope (no standard
+      Wayland protocol exposes toplevel rectangles).
+
+Valgrind reports 0 memory errors over a full start/run/exit cycle.
 
 ---
 

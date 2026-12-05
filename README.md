@@ -2,7 +2,8 @@
 
 Snow (and rain) on the Windows 11 desktop, inspired by
 [xsnow](https://www.ratrabbit.nl/ratrabbit/xsnow/) and [ZSnoW](https://github.com/DarkVanityOfLight/ZSnoW).
-Smooth, click-through, low CPU.
+Smooth, click-through, low CPU. An experimental native
+[Linux/Wayland backend](#linux--wayland-experimental) runs the same engine.
 
 - `wsnow.exe` — the animation with a tray icon for Pause / Reload /
   Settings / Quit.
@@ -58,3 +59,20 @@ Requirements: `x86_64-w64-mingw32-g++`, `windres`, and the two submodules
 dwmapi, winmm, gdiplus and wtsapi32, all of which ship with Windows.
 `wsnow-settings.exe` needs `libFOX-2.0.dll` and the MinGW C++ runtime next to
 it, because FOX's DLL shares that runtime with the executable.
+
+### Linux / Wayland (experimental)
+
+A native Wayland backend reuses the same engine and renderer and draws one
+click-through `wlr-layer-shell` background surface per output, with `wl_shm`
+double buffering and frame-callback pacing — the technique ZSnoW uses, which
+keeps the CPU cost low. It needs `wayland-client`, `wayland-scanner`,
+`wayland-protocols` and a compositor that supports `zwlr_layer_shell_v1`
+(KWin, sway, Hyprland, most wlroots compositors).
+
+```bash
+scripts/build-wayland.sh   # -> build-wayland/wsnow-wayland
+build-wayland/wsnow-wayland --type snow --particles 150
+```
+
+See `docs/wayland-backend.md` for the details and the remaining limitations
+(no tray icon, no lying snow on windows yet).
