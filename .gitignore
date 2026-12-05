@@ -21,3 +21,7 @@
 
 # Wine
 *.log
+
+# Crash / valgrind dumps
+vgcore.*
+core.*
