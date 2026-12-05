@@ -441,9 +441,15 @@ void createLayerSurface( Output & output )
     output.inputRegion = wl_compositor_create_region( app.compositor );
     wl_surface_set_input_region( output.surface, output.inputRegion );
 
+    // BACKGROUND keeps the snow between the wallpaper and the windows (the
+    // xsnow look); with --behind-windows off it is drawn on the OVERLAY layer
+    // so it lies on top of everything, like the Windows topmost mode.
+    const std::uint32_t layer = app.config.behind_windows
+        ? ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
+        : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+
     output.layerSurface = zwlr_layer_shell_v1_get_layer_surface(
-        app.layerShell, output.surface, output.wlOutput,
-        ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, "wsnow" );
+        app.layerShell, output.surface, output.wlOutput, layer, "wsnow" );
 
     zwlr_layer_surface_v1_add_listener( output.layerSurface, &layerSurfaceListener, &output );
     zwlr_layer_surface_v1_set_anchor( output.layerSurface,
@@ -726,9 +732,10 @@ int run( int argc, char ** argv )
         return 1;
     }
 
-    std::fprintf( stderr, "[wsnow] %zu output(s), type=%s particles=%d speed=%.2f scale=%d color=%06X\n",
+    std::fprintf( stderr, "[wsnow] %zu output(s), type=%s particles=%d speed=%.2f scale=%d color=%06X, layer=%s\n",
                   app.outputs.size(), particleTypeName( config.type ), config.particles,
-                  config.speed, config.scale, config.color );
+                  config.speed, config.scale, config.color,
+                  config.behind_windows ? "background" : "overlay" );
 
     if( config.lying_snow ) {
         std::fprintf( stderr, "[wsnow] note: lying snow is not implemented on Wayland yet\n" );
