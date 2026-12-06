@@ -22,6 +22,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#elif defined( WSN_HAVE_DBUS )
+#include <dbus/dbus.h>
 #endif
 
 #include <cstdio>
@@ -178,8 +180,44 @@ void reloadRunningEngine()
     return true;
 }
 
+/// Asks a running wsnow-wayland to re-read the file, through the same control
+/// channel the Windows build reaches with a window message. Without a running
+/// engine the file is still saved; it is picked up on the next start.
 void reloadRunningEngine()
 {
+#ifdef WSN_HAVE_DBUS
+    DBusError error;
+    dbus_error_init( &error );
+
+    DBusConnection * connection = dbus_bus_get( DBUS_BUS_SESSION, &error );
+
+    if( connection == nullptr ) {
+        wsn::logMessage( "settings: no session bus, the running engine is not reloaded" );
+        dbus_error_free( &error );
+        return;
+    }
+
+    DBusMessage * message = dbus_message_new_method_call( "org.winsnow.Control",
+                                                         "/org/winsnow/Control",
+                                                         "org.winsnow.Control", "Reload" );
+
+    if( message == nullptr ) {
+        return;
+    }
+
+    DBusMessage * reply = dbus_connection_send_with_reply_and_block( connection, message,
+                                                                    1000, &error );
+
+    if( reply != nullptr ) {
+        dbus_message_unref( reply );
+        wsn::logMessage( "settings: asked the running engine to reload" );
+    } else {
+        wsn::logMessage( "settings: no running engine answered, it reloads on the next start" );
+        dbus_error_free( &error );
+    }
+
+    dbus_message_unref( message );
+#endif
 }
 
 #endif

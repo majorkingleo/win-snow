@@ -85,11 +85,26 @@ public:
 
     ~DbusProvider() override
     {
-        if( m_connection != nullptr ) {
-            dbus_connection_unregister_object_path( m_connection, PATH );
-            // A shared session connection is owned by libdbus; do not close it.
-            m_connection = nullptr;
+        if( m_connection == nullptr ) {
+            return;
         }
+
+        if( m_registered ) {
+            dbus_connection_unregister_object_path( m_connection, PATH );
+            m_registered = false;
+        }
+
+        // The name has to go back to the bus: a provider is torn down and
+        // rebuilt on every reload that touches lying snow or the transport,
+        // and the next dbus_bus_request_name() would otherwise see this very
+        // process as the current owner.
+        if( m_ownsName ) {
+            dbus_bus_release_name( m_connection, SERVICE, nullptr );
+            m_ownsName = false;
+        }
+
+        // A shared session connection is owned by libdbus; do not close it.
+        m_connection = nullptr;
     }
 
     bool init();
@@ -156,6 +171,8 @@ private:
     }
 
     DBusConnection * m_connection{nullptr};
+    bool             m_ownsName{false};
+    bool             m_registered{false};
     WindowSnapshot   m_snapshot;
     std::uint64_t    m_taken{0};
 };
@@ -204,10 +221,14 @@ bool DbusProvider::init()
         return false;
     }
 
+    m_ownsName = true;
+
     if( !dbus_connection_register_object_path( m_connection, PATH, &kVTable, this ) ) {
         std::fprintf( stderr, "[wsnow] dbus: cannot register %s\n", PATH );
         return false;
     }
+
+    m_registered = true;
 
     std::fprintf( stderr, "[wsnow] dbus: listening on %s\n", SERVICE );
 

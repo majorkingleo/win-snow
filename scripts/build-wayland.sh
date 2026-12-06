@@ -132,7 +132,8 @@ PROJECT_SOURCES=(
 )
 
 if [ "$HAVE_DBUS" = "1" ]; then
-  PROJECT_SOURCES+=("$ROOT/src/wayland/provider_dbus.cpp")
+  PROJECT_SOURCES+=("$ROOT/src/wayland/provider_dbus.cpp"
+                    "$ROOT/src/wayland/control_dbus.cpp")
 fi
 
 PROTOCOL_SOURCES=(
@@ -255,7 +256,14 @@ if [ "$WITH_SETTINGS" = "yes" ]; then
     # enums; that is the toolkit's style, not something this project changes.
     SETTINGS_FLAGS=(-std=c++20 -O2 -g -Wall -Wextra
                     -Wno-deprecated-declarations -Wno-deprecated-enum-enum-conversion
-                    "${SETTINGS_INCLUDES[@]}")
+                    "${SETTINGS_INCLUDES[@]}" $DBUS_CFLAGS)
+
+    # The settings window asks a running engine to reload over D-Bus, like the
+    # Windows build does with a window message.
+    SETTINGS_DEFINES=()
+    if [ "$HAVE_DBUS" = "1" ]; then
+      SETTINGS_DEFINES+=(-DWSN_HAVE_DBUS=1)
+    fi
 
     SETTINGS_SOURCES=(
       "${CPPUTILS_SOURCES[@]}"
@@ -285,13 +293,13 @@ if [ "$WITH_SETTINGS" = "yes" ]; then
 
       if [ ! -f "$object" ] || [ "$source" -nt "$object" ] || [ "$NEWEST_HEADER" -nt "$object" ]; then
         echo "== compile ${source#${ROOT}/}"
-        "$CXX" "${SETTINGS_FLAGS[@]}" -c "$source" -o "$object"
+        "$CXX" "${SETTINGS_FLAGS[@]}" "${SETTINGS_DEFINES[@]}" -c "$source" -o "$object"
       fi
     done
 
     echo "== link wsnow-settings"
-    "$CXX" "${SETTINGS_FLAGS[@]}" -o "$BUILD/wsnow-settings" \
-      "${SETTINGS_OBJECTS[@]}" $FOX_LIBS -Wl,-rpath,"$FOX_LIBDIR"
+    "$CXX" "${SETTINGS_FLAGS[@]}" "${SETTINGS_DEFINES[@]}" -o "$BUILD/wsnow-settings" \
+      "${SETTINGS_OBJECTS[@]}" $FOX_LIBS $DBUS_LIBS -Wl,-rpath,"$FOX_LIBDIR"
 
     SETTINGS_BUILT=yes
   fi

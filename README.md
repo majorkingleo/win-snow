@@ -81,8 +81,10 @@ build-wayland/wsnow-settings   # the same FOX dialog, editing ~/.config/winsnow
 The settings window is built when a native FOX 2 build is found (override with
 `FOX_BUILD=…`); `--no-settings` skips it. It is linked with an rpath into the
 FOX build tree, so FOX does not have to be installed. Windows-only options in
-it (the autostart checkbox) are simply absent here, and a saved file takes
-effect the next time the engine starts.
+it (the autostart checkbox) are simply absent here. Saving asks the running
+instance to re-read the file over D-Bus (`org.winsnow.Control.Reload`), so the
+change shows up immediately; without a running engine it takes effect on the
+next start.
 
 Snow can lie on window tops too. On KWin, install the bundled KWin script once
 (it pushes window rectangles over D-Bus):

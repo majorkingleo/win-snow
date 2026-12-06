@@ -231,6 +231,27 @@ gdbus call --session --dest org.winsnow.WindowProvider \
 END'
 ```
 
+The provider releases its name again when it is torn down (a reload can switch
+lying snow off and back on); the object path is unregistered in the same step.
+
+### Control channel — `org.winsnow.Control`
+
+The settings window needs a way to make a running instance re-read its file.
+That cannot live on the provider above: the provider only exists while lying
+snow is on, and turning lying snow on is exactly what a file change may do. It
+gets its own name, created whenever the instance starts:
+
+- Name/path/interface: `org.winsnow.Control`, `/org/winsnow/Control`
+- Method: `Reload() -> s` — returns `reloading` right away; the main loop then
+  re-reads the config (command line flags still win), reconfigures the engines,
+  rebuilds the layer surfaces when `--behind-windows` or the monitor filter
+  changed (the layer is fixed at surface creation) and recreates the window
+  provider when lying snow, the particle type or the transport changed.
+
+```bash
+qdbus6 org.winsnow.Control /org/winsnow/Control org.winsnow.Control.Reload
+```
+
 ---
 
 ## 6. Pull providers — sway / Hyprland (Phase 5, stretch)

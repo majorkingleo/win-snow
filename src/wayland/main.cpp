@@ -29,6 +29,7 @@
 #endif
 
 #include "config.h"
+#include "control.h"
 #include "engine.h"
 #include "flake.h"
 #include "rain.h"
@@ -125,6 +126,11 @@ struct App
     Config config;
     SpriteCache cache;
 
+    /// Re-read on a D-Bus `Reload`: the same file the settings window writes,
+    /// with the command line flags still applied on top of it.
+    std::string     configPath;
+    ConfigOverrides overrides;
+
     std::vector<std::unique_ptr<Output>> outputs;
     std::uint64_t frames = 0;
     bool running = true;
@@ -134,6 +140,10 @@ struct App
     std::unique_ptr<WindowProvider> provider;
     std::vector<WindowRect>         lastWindows;
     bool                            haveWindows{false};
+
+    /// org.winsnow.Control, independent of the provider: a reload must be
+    /// possible while lying snow is off, since that change may switch it on.
+    std::unique_ptr<Control> control;
 
     // Frame statistics, logged from the render path (which is where frames
     // actually happen). The idle path in mainLoop only logs when nothing has
@@ -671,7 +681,10 @@ void drainProvider( App & app )
     }
 }
 
-void destroyOutput( Output & output )
+/// Tears down the layer surface and its buffers, keeping the wl_output
+/// binding. Used on unplug and when a reload changes the layer or the monitor
+/// filter.
+void destroySurface( Output & output )
 {
     if( output.frameCallback != nullptr ) {
         wl_callback_destroy( output.frameCallback );
@@ -705,12 +718,118 @@ void destroyOutput( Output & output )
         output.surface = nullptr;
     }
 
+    output.width = 0;
+    output.height = 0;
+    output.pixelWidth = 0;
+    output.pixelHeight = 0;
+    output.memorySize = 0;
+    output.stride = 0;
+    output.busy[0] = false;
+    output.busy[1] = false;
+    output.front = 0;
+    output.haveLastTime = false;
+    output.started = false;
+}
+
+/// Rebuilds every layer surface. The presentation layer is chosen when the
+/// surface is created, so a change to `--behind-windows` or to the monitor
+/// filter needs new ones rather than an update.
+void rebuildSurfaces( App & app )
+{
+    for( auto & output : app.outputs ) {
+        destroySurface( *output );
+
+        if( isIgnored( app.config, *output ) ) {
+            std::fprintf( stderr, "[wsnow] reload: ignoring output %s (index %u)\n",
+                          output->name.empty() ? "(unnamed)" : output->name.c_str(),
+                          output->index );
+            continue;
+        }
+
+        // The output geometry was delivered long ago; only the surface is new.
+        output->configured = true;
+        createLayerSurface( *output );
+    }
+}
+
+/// (Re)creates the window provider after a reload. The rectangles already known
+/// are kept: the provider only sends a new snapshot when a window changes.
+void recreateProvider( App & app )
+{
+    app.provider.reset();
+
+    if( !app.config.lying_snow || app.config.type != ParticleType::Snow ) {
+        std::fprintf( stderr, "[wsnow] reload: lying snow is off\n" );
+        return;
+    }
+
+    bool enabled = false;
+    app.provider = createWindowProvider( app.config, &enabled );
+
+    if( app.provider ) {
+        std::fprintf( stderr, "[wsnow] reload: window provider: %s\n", app.provider->name() );
+    } else {
+        std::fprintf( stderr, "[wsnow] reload: lying snow requested but no window provider is "
+                              "available; snow falls without piles\n" );
+    }
+
+    if( app.provider && app.haveWindows ) {
+        updateLedges( app, app.lastWindows );
+    }
+}
+
+/// Re-reads the configuration file and applies it without a restart. Command
+/// line flags still win over the file, exactly as at startup.
+void reloadFromDisk( App & app )
+{
+    Config config;
+
+    if( !loadConfig( config, app.configPath ) ) {
+        std::fprintf( stderr, "[wsnow] reload: cannot read '%s', keeping the running configuration\n",
+                      app.configPath.c_str() );
+        return;
+    }
+
+    applyOverrides( config, app.overrides );
+
+    const Config & old = app.config;
+
+    const bool surfacesChange = config.behind_windows != old.behind_windows
+                             || config.ignore_monitors != old.ignore_monitors;
+    const bool providerChange = config.lying_snow != old.lying_snow
+                             || config.type != old.type
+                             || config.window_provider != old.window_provider;
+
+    app.config = config;
+
+    std::fprintf( stderr, "[wsnow] reload: type=%s particles=%d speed=%.2f scale=%d color=%06X "
+                          "lying=%s height=%.1fcm behind=%s\n",
+                  particleTypeName( config.type ), config.particles, config.speed, config.scale,
+                  config.color, config.lying_snow ? "on" : "off", config.snow_height_cm,
+                  config.behind_windows ? "on" : "off" );
+
+    for( auto & output : app.outputs ) {
+        configureOutput( *output );
+    }
+
+    if( surfacesChange ) {
+        rebuildSurfaces( app );
+    }
+
+    if( providerChange ) {
+        recreateProvider( app );
+    }
+}
+
+void destroyOutput( Output & output )
+{
+    destroySurface( output );
+
     if( output.wlOutput != nullptr ) {
         wl_output_destroy( output.wlOutput );
         output.wlOutput = nullptr;
     }
 
-    output.started = false;
     output.configured = false;
 }
 
@@ -775,7 +894,6 @@ const struct wl_registry_listener registryListener = {
 int mainLoop( App & app, int quitAfterMs )
 {
     const int fd = wl_display_get_fd( app.display );
-    const int providerFd = app.provider ? app.provider->pollFd() : -1;
     const auto start = std::chrono::steady_clock::now();
     auto lastTick = start;
     auto lastStats = start;
@@ -796,14 +914,28 @@ int mainLoop( App & app, int quitAfterMs )
 
         wl_display_flush( app.display );
 
-        struct pollfd fds[2] = {};
+        struct pollfd fds[3] = {};
         int count = 0;
         fds[count].fd = fd;
         fds[count].events = POLLIN;
         ++count;
 
+        // Both are looked up every iteration: a reload can replace the
+        // provider. The control channel shares libdbus' session connection
+        // with the D-Bus provider, so the descriptor is usually the same one
+        // and is polled once.
+        const int providerFd = app.provider ? app.provider->pollFd() : -1;
+        const int controlFd = ( app.control && app.control->pollFd() != providerFd )
+                                  ? app.control->pollFd() : -1;
+
         if( providerFd >= 0 ) {
             fds[count].fd = providerFd;
+            fds[count].events = POLLIN;
+            ++count;
+        }
+
+        if( controlFd >= 0 ) {
+            fds[count].fd = controlFd;
             fds[count].events = POLLIN;
             ++count;
         }
@@ -862,6 +994,10 @@ int mainLoop( App & app, int quitAfterMs )
             app.provider->onReadable();
         }
 
+        if( app.control && controlFd >= 0 ) {
+            app.control->onReadable();
+        }
+
         if( pollResult == 0 && app.provider ) {
             const auto now = std::chrono::steady_clock::now();
             const double dt = std::chrono::duration<double>( now - lastTick ).count();
@@ -888,6 +1024,10 @@ int mainLoop( App & app, int quitAfterMs )
         }
 
         drainProvider( app );
+
+        if( app.control && app.control->takeReloadRequest() ) {
+            reloadFromDisk( app );
+        }
     }
 
     return 0;
@@ -915,6 +1055,8 @@ int run( int argc, char ** argv )
 
     App app;
     app.config = config;
+    app.configPath = configPath;
+    app.overrides = overrides;
 
     const std::string pixmapDir = std::string( WINSNOW_RESOURCE_DIR ) + "/pixmaps";
     std::string error;
@@ -968,6 +1110,10 @@ int run( int argc, char ** argv )
                   app.outputs.size(), particleTypeName( config.type ), config.particles,
                   config.speed, config.scale, config.color,
                   config.behind_windows ? "background" : "overlay" );
+
+    // Independent of the window provider: a reload may be what turns lying
+    // snow (and with it the provider) on or off.
+    app.control = createControl();
 
     if( config.lying_snow && config.type == ParticleType::Snow ) {
         bool enabled = false;
