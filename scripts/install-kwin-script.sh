@@ -29,6 +29,22 @@ reconfigure() {
   fi
 }
 
+# KWin does not restart a script on a bare reconfigure: the plugin list has to
+# change, so toggle the enabled flag off and on again. Updates to main.js only
+# take effect after this, or after the next login.
+reload() {
+  if [ -z "$kwriteconfig" ]; then
+    return 0
+  fi
+
+  "$kwriteconfig" --file kwinrc --group Plugins --key "${NAME}Enabled" false || true
+  reconfigure
+  sleep 1
+  "$kwriteconfig" --file kwinrc --group Plugins --key "${NAME}Enabled" true || true
+  reconfigure
+  sleep 1
+}
+
 if [ "${1:-}" = "--uninstall" ]; then
   if [ -n "$kwriteconfig" ]; then
     "$kwriteconfig" --file kwinrc --group Plugins --key "${NAME}Enabled" false || true
@@ -49,12 +65,10 @@ install -m 0644 "$SOURCE/metadata.json" "$DEST/metadata.json"
 install -m 0644 "$SOURCE/contents/code/main.js" "$DEST/contents/code/main.js"
 
 if [ -n "$kwriteconfig" ]; then
-  "$kwriteconfig" --file kwinrc --group Plugins --key "${NAME}Enabled" true
+  reload
 else
   echo "warning: kwriteconfig6/5 not found; enable '$NAME' in System Settings > KWin Scripts" >&2
 fi
-
-reconfigure
 
 echo "installed and enabled $NAME in $DEST"
 echo "start wsnow-wayland, then move or open a window to see the snow settle."
