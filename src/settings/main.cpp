@@ -21,11 +21,13 @@
 // FOX is used here and nowhere else: the snow engine needs a per-pixel alpha,
 // click-through window that FOX cannot provide, but a themed settings dialog is
 // exactly what the toolkit is for.
+#include "autostart.h"
 #include "config.h"
 #include "settingswindow.h"
 
 #include "fx.h"
 
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -50,10 +52,65 @@ std::string findConfigPath( int argc, char ** argv )
     return defaultConfigPath();
 }
 
+/// `--autostart on|off|status` works without a display, so an installer or a
+/// desktop file can flip the login entry without opening the dialog. Returns
+/// true when the option was given at all.
+bool handleAutostartOption( int argc, char ** argv, int & result )
+{
+    for( int i = 1; i < argc; ++i ) {
+        if( std::strcmp( argv[i], "--autostart" ) != 0 ) {
+            continue;
+        }
+
+        const std::string what = (i + 1) < argc ? argv[i + 1] : "status";
+
+        if( what == "status" ) {
+            std::printf( "%s: %s (%s)\n", wsn::autostartLocation().c_str(),
+                         wsn::autostartEnabled() ? "enabled" : "disabled",
+                         wsn::engineExecutablePath().empty()
+                             ? "engine not found"
+                             : wsn::engineExecutablePath().c_str() );
+            result = 0;
+
+            return true;
+        }
+
+        if( what != "on" && what != "off" ) {
+            std::fprintf( stderr, "usage: --autostart on|off|status\n" );
+            result = 2;
+
+            return true;
+        }
+
+        const bool enable = ( what == "on" );
+
+        if( !wsn::setAutostart( enable ) ) {
+            std::fprintf( stderr, "cannot update %s\n", wsn::autostartLocation().c_str() );
+            result = 1;
+
+            return true;
+        }
+
+        std::printf( "%s %s\n", enable ? "enabled" : "disabled",
+                     wsn::autostartLocation().c_str() );
+        result = 0;
+
+        return true;
+    }
+
+    return false;
+}
+
 } // namespace
 
 int main( int argc, char ** argv )
 {
+    int autostartResult = 0;
+
+    if( handleAutostartOption( argc, argv, autostartResult ) ) {
+        return autostartResult;
+    }
+
     const std::string configPath = findConfigPath( argc, argv );
 
     // Deliberately on the heap and never deleted: FXApp's Win32 destructor

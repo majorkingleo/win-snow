@@ -80,11 +80,19 @@ build-wayland/wsnow-settings   # the same FOX dialog, editing ~/.config/winsnow
 
 The settings window is built when a native FOX 2 build is found (override with
 `FOX_BUILD=…`); `--no-settings` skips it. It is linked with an rpath into the
-FOX build tree, so FOX does not have to be installed. Windows-only options in
-it (the autostart checkbox) are simply absent here. Saving asks the running
+FOX build tree, so FOX does not have to be installed. Saving asks the running
 instance to re-read the file over D-Bus (`org.winsnow.Control.Reload`), so the
 change shows up immediately; without a running engine it takes effect on the
 next start.
+
+"Start WinSnow at login" writes `~/.config/autostart/winsnow.desktop` pointing
+at the `wsnow-wayland` next to the settings window, so the same dialog that
+edits the settings also sets up the login entry. The same switch works without
+a display, which is handy from a script:
+
+```bash
+build-wayland/wsnow-settings --autostart on      # or off, or status
+```
 
 Snow can lie on window tops too. On KWin, install the bundled KWin script once
 (it pushes window rectangles over D-Bus):

@@ -272,6 +272,7 @@ if [ "$WITH_SETTINGS" = "yes" ]; then
       "$ROOT/src/common/config/ConfigWinSnow.cc"
       "$ROOT/src/common/config/ConfigGlobal.cc"
       "$ROOT/src/snow/logging.cpp"
+      "$ROOT/src/settings/autostart.cpp"
       "$ROOT/src/settings/settingswindow.cpp"
       "$ROOT/src/settings/main.cpp"
     )

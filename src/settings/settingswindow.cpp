@@ -18,6 +18,7 @@
 */
 #include "settingswindow.h"
 
+#include "autostart.h"
 #include "logging.h"
 
 #ifdef _WIN32
@@ -62,97 +63,6 @@ std::uint32_t fromFoxColor( FXColor color )
 }
 
 #ifdef _WIN32
-constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kRunValue[] = L"WinSnow";
-
-/// Full path of the engine: wsnow.exe lives next to this executable, and the
-/// autostart entry has to start the engine, not the settings window.
-std::wstring engineExecutablePath()
-{
-    std::wstring path( MAX_PATH, L'\0' );
-
-    for( ;; ) {
-        const DWORD size = GetModuleFileNameW( nullptr, path.data(), static_cast<DWORD>( path.size() ) );
-
-        if( size == 0 ) {
-            return {};
-        }
-
-        if( size < path.size() ) {
-            path.resize( size );
-            break;
-        }
-
-        path.resize( path.size() * 2 );
-    }
-
-    const std::wstring::size_type slash = path.find_last_of( L"\\/" );
-
-    if( slash == std::wstring::npos ) {
-        return {};
-    }
-
-    path.resize( slash + 1 );
-    path += L"wsnow.exe";
-
-    return GetFileAttributesW( path.c_str() ) == INVALID_FILE_ATTRIBUTES ? std::wstring() : path;
-}
-
-bool autostartEnabled()
-{
-    HKEY key = nullptr;
-
-    if( RegOpenKeyExW( HKEY_CURRENT_USER, kRunKey, 0, KEY_QUERY_VALUE, &key ) != ERROR_SUCCESS ) {
-        return false;
-    }
-
-    DWORD type = 0;
-    DWORD size = 0;
-    const LONG result = RegQueryValueExW( key, kRunValue, nullptr, &type, nullptr, &size );
-
-    RegCloseKey( key );
-
-    return result == ERROR_SUCCESS && ( type == REG_SZ || type == REG_EXPAND_SZ );
-}
-
-bool setAutostart( bool enable )
-{
-    HKEY key = nullptr;
-
-    if( RegCreateKeyExW( HKEY_CURRENT_USER, kRunKey, 0, nullptr, 0, KEY_SET_VALUE,
-                         nullptr, &key, nullptr ) != ERROR_SUCCESS ) {
-        return false;
-    }
-
-    LONG result = ERROR_SUCCESS;
-
-    if( enable ) {
-        const std::wstring engine = engineExecutablePath();
-
-        if( engine.empty() ) {
-            RegCloseKey( key );
-            return false;
-        }
-
-        // Quoted, so a path with spaces survives.
-        const std::wstring command = L"\"" + engine + L"\"";
-
-        result = RegSetValueExW( key, kRunValue, 0, REG_SZ,
-                                 reinterpret_cast<const BYTE *>( command.c_str() ),
-                                 static_cast<DWORD>( ( command.size() + 1 ) * sizeof( wchar_t ) ) );
-    } else {
-        result = RegDeleteValueW( key, kRunValue );
-
-        if( result == ERROR_FILE_NOT_FOUND ) {
-            result = ERROR_SUCCESS; // already gone
-        }
-    }
-
-    RegCloseKey( key );
-
-    return result == ERROR_SUCCESS;
-}
-
 /// Asks a running engine to re-read the file. Broadcasting reaches the hidden
 /// control window of wsnow.exe; a system without a running engine simply
 /// ignores the message.
@@ -166,19 +76,6 @@ void reloadRunningEngine()
 }
 
 #else
-
-// Windows-only for now: the Unix build has no Run key and no engine message
-// loop, so the checkbox is not offered and a saved file takes effect the next
-// time the engine starts.
-[[maybe_unused]] bool autostartEnabled()
-{
-    return false;
-}
-
-[[maybe_unused]] bool setAutostart( bool )
-{
-    return true;
-}
 
 /// Asks a running wsnow-wayland to re-read the file, through the same control
 /// channel the Windows build reaches with a window message. Without a running
@@ -301,12 +198,16 @@ SettingsWindow::SettingsWindow( FXApp * app, const std::string & configPath )
 #ifdef _WIN32
     m_autostart = new FXCheckButton( root, "&Start WinSnow when Windows starts", nullptr, 0,
                                      CHECKBUTTON_NORMAL | LAYOUT_LEFT );
-
-    if( engineExecutablePath().empty() ) {
-        m_autostart->disable();
-        m_autostart->setTipText( "wsnow.exe was not found next to this program." );
-    }
+#else
+    m_autostart = new FXCheckButton( root, "Start WinSnow &at login", nullptr, 0,
+                                     CHECKBUTTON_NORMAL | LAYOUT_LEFT );
 #endif
+
+    if( wsn::engineExecutablePath().empty() ) {
+        m_autostart->disable();
+        m_autostart->setTipText( FXString( wsn::engineExecutableName() ) +
+                                 " was not found next to this program." );
+    }
 
     m_status = new FXLabel( root, "", nullptr, LAYOUT_FILL_X | JUSTIFY_LEFT );
 
@@ -350,9 +251,7 @@ void SettingsWindow::showConfig( const Config & config )
     m_behind->setCheck( config.behind_windows );
     m_lying->setCheck( config.lying_snow );
     m_height->setValue( config.snow_height_cm );
-#ifdef _WIN32
-    m_autostart->setCheck( autostartEnabled() );
-#endif
+    m_autostart->setCheck( wsn::autostartEnabled() );
 }
 
 Config SettingsWindow::collect() const
@@ -395,19 +294,18 @@ bool SettingsWindow::save()
     return true;
 }
 
-/// The Run entry is only touched on Apply/OK, so Cancel leaves it as it was.
-/// Rewriting it while enabled keeps it pointing at the current wsnow.exe.
+/// The autostart entry is only touched on Apply/OK, so Cancel leaves it as it
+/// was. Rewriting it while enabled keeps it pointing at the current engine.
 bool SettingsWindow::saveAutostart()
 {
-#ifdef _WIN32
     if( !m_autostart->isEnabled() ) {
         return true;
     }
 
-    const bool wanted = m_autostart->getCheck() == TRUE;
+    const bool wanted = m_autostart->getCheck() != 0;
 
-    if( !setAutostart( wanted ) ) {
-        m_status->setText( "Cannot update the Windows autostart entry" );
+    if( !wsn::setAutostart( wanted ) ) {
+        m_status->setText( FXString( "Cannot update " ) + wsn::autostartLocation().c_str() );
         wsn::logMessage( "settings: could not update the autostart entry" );
 
         return false;
@@ -416,9 +314,6 @@ bool SettingsWindow::saveAutostart()
     wsn::logMessage( "settings: autostart %s", wanted ? "enabled" : "disabled" );
 
     return true;
-#else
-    return true;
-#endif
 }
 
 long SettingsWindow::onCmdApply( FXObject *, FXSelector, void * )
