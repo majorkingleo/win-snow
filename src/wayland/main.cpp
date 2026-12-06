@@ -150,6 +150,17 @@ struct App
     // been rendered for a while.
     std::chrono::steady_clock::time_point statsSince = std::chrono::steady_clock::now();
     std::uint64_t statsFrames = 0;
+
+    /// WSNOW_FRAME_STATS=1: also report how often the compositor is late, how
+    /// late, and the worst wall clock time spent rendering. A gap between two
+    /// frame callbacks is the compositor's, not ours; this makes it visible.
+    bool                                  frameStats{false};
+    std::chrono::steady_clock::time_point lastFrame{};
+    bool                                  haveLastFrame{false};
+    std::uint64_t                         gapCount{0};
+    std::uint64_t                         gapFrames{0};
+    double                                gapMax{0.0};
+    double                                renderMax{0.0};
 };
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -346,6 +357,26 @@ void renderFrame( Output & output, std::uint32_t time )
 {
     App & app = *output.app;
 
+    const auto rendered = std::chrono::steady_clock::now();
+
+    if( app.frameStats ) {
+        if( app.haveLastFrame ) {
+            const double gap = std::chrono::duration<double>( rendered - app.lastFrame ).count() * 1000.0;
+
+            if( gap > 50.0 ) {
+                ++app.gapCount;
+                app.gapFrames += static_cast<std::uint64_t>( gap / 16.7 );
+
+                if( gap > app.gapMax ) {
+                    app.gapMax = gap;
+                }
+            }
+        }
+
+        app.lastFrame = rendered;
+        app.haveLastFrame = true;
+    }
+
     double dt = 0.0;
 
     if( output.haveLastTime ) {
@@ -395,6 +426,15 @@ void renderFrame( Output & output, std::uint32_t time )
 
     ++app.frames;
 
+    if( app.frameStats ) {
+        const double render = std::chrono::duration<double>(
+                                  std::chrono::steady_clock::now() - rendered ).count() * 1000.0;
+
+        if( render > app.renderMax ) {
+            app.renderMax = render;
+        }
+    }
+
     // The animation is driven by frame callbacks, so this is the only place
     // that reliably sees every frame. Report the rate once every interval.
     const auto now = std::chrono::steady_clock::now();
@@ -407,6 +447,18 @@ void renderFrame( Output & output, std::uint32_t time )
                           static_cast<double>( app.frames - app.statsFrames ) / since,
                           static_cast<unsigned long long>( app.frames ) );
         }
+
+        if( app.frameStats ) {
+            std::fprintf( stderr, "[wsnow] stutter: %llu gap(s) > 50 ms, worst %.1f ms, "
+                                  "%llu frames lost, render worst %.2f ms\n",
+                          static_cast<unsigned long long>( app.gapCount ), app.gapMax,
+                          static_cast<unsigned long long>( app.gapFrames ), app.renderMax );
+        }
+
+        app.gapCount = 0;
+        app.gapFrames = 0;
+        app.gapMax = 0.0;
+        app.renderMax = 0.0;
 
         app.statsSince = now;
         app.statsFrames = app.frames;
@@ -1057,6 +1109,7 @@ int run( int argc, char ** argv )
     app.config = config;
     app.configPath = configPath;
     app.overrides = overrides;
+    app.frameStats = std::getenv( "WSNOW_FRAME_STATS" ) != nullptr;
 
     const std::string pixmapDir = std::string( WINSNOW_RESOURCE_DIR ) + "/pixmaps";
     std::string error;

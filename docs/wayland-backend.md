@@ -293,7 +293,30 @@ implement them yet; just keep the boundary clean.
 
 ---
 
-## 10. Reference map
+## 10. Diagnosing a stutter
+
+Frame callbacks (not a timer) drive the animation, so when the flakes stop for a
+moment, the compositor stopped sending frames — the client cannot cause or fix
+that. To tell the two apart, run with `WSNOW_FRAME_STATS=1`:
+
+```bash
+WSNOW_FRAME_STATS=1 build-wayland/wsnow-wayland
+# [wsnow] 57 fps (283 frames)
+# [wsnow] stutter: 5 gap(s) > 50 ms, worst 93.1 ms, 20 frames lost, render worst 0.91 ms
+```
+
+`render worst` is the time spent drawing a frame inside this process. A low
+value with a non-zero `stutter` means the compositor was late: it withheld
+frame callbacks across several vblanks. Measured on KWin 6.8 / NVIDIA with
+plasmashell running, this is a ~60-120 ms gap roughly once a second; with
+`kill -STOP $(pgrep -x plasmashell)` the same build reported 59-60 fps, no gaps,
+while the machine was at load average 17. So before blaming the snow: check
+the numbers, and compare against another animation if in doubt (a plain
+`es2gears_wayland`, or a stop/continue test of a suspect helper process).
+
+---
+
+## 11. Reference map
 
 | What | Where |
 | --- | --- |
