@@ -26,9 +26,10 @@
 
 /// The settings window.
 ///
-/// FOX is used *only* here: the snow engine itself is plain Win32, because FOX
-/// offers no per-pixel alpha and no click-through window. This window edits the
-/// same INI file the engine reads and asks the running engine to reload it.
+/// FOX is used *only* here: the engine needs a per-pixel alpha, click-through
+/// window that FOX cannot provide (plain Win32 on Windows, a layer-shell
+/// surface on Wayland). This window edits the same INI file the engine reads
+/// and asks a running engine to reload it.
 class SettingsWindow : public FXDialogBox
 {
     FXDECLARE(SettingsWindow)

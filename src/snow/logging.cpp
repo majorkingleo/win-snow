@@ -18,7 +18,9 @@
 */
 #include "logging.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstdarg>
 #include <cstdio>
@@ -37,9 +39,11 @@ void logMessage( const char * format, ... )
     std::fprintf( stderr, "[winsnow] %s\n", buffer );
     std::fflush( stderr );
 
+#ifdef _WIN32
     OutputDebugStringA( "[winsnow] " );
     OutputDebugStringA( buffer );
     OutputDebugStringA( "\n" );
+#endif
 }
 
 } // namespace wsn

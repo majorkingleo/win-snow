@@ -1,12 +1,26 @@
 #!/usr/bin/env bash
 #
-# Build the native Wayland backend (wsnow-wayland).
+# Build the native Wayland backend (wsnow-wayland) and, if a native FOX 2
+# build is available, the FOX settings window (wsnow-settings).
 #
 # This reuses the platform independent snow/rain engine, the software renderer,
 # the sprite cache and the config layer, and adds a wlr-layer-shell backend in
 # src/wayland. It is the same technique ZSnoW uses (layer shell + wl_shm double
 # buffering + frame callbacks), so the per-frame cost stays a buffer clear plus
 # a few sprite blits.
+#
+# The settings window is the only thing here that links FOX. Build the library
+# first, once:
+#
+#   ./extern/fox-toolkit-phase2/scripts/build-fox2-linux.sh --release
+#
+# FOX_ROOT and FOX_BUILD can be overridden to use a FOX checkout/build outside
+# this repository. Without a FOX build the script still produces
+# wsnow-wayland and only skips the settings window.
+#
+# Options:
+#   --no-settings   do not build the FOX settings window
+#   -h|--help       show this help
 #
 set -euo pipefail
 
@@ -18,6 +32,16 @@ OBJ="$BUILD/obj"
 
 CXX=${CXX:-g++}
 CC=${CC:-gcc}
+
+WITH_SETTINGS=yes
+
+for argument in "$@"; do
+  case "$argument" in
+    --no-settings) WITH_SETTINGS=no ;;
+    -h|--help)     sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *)             echo "unknown option '$argument'" >&2; exit 1 ;;
+  esac
+done
 
 if [ ! -d "$CPPUTILS/cpputilsshared" ]; then
   echo "missing $CPPUTILS/cpputilsshared" >&2
@@ -164,5 +188,117 @@ echo "== link wsnow-wayland"
   "${CPPUTILS_OBJECTS[@]}" "${PROJECT_OBJECTS[@]}" "${PROTOCOL_OBJECTS[@]}" \
   $WAYLAND_LIBS $DBUS_LIBS
 
+# ────────────────────────────────────────────────────────────────────────
+# wsnow-settings: the FOX configuration window, native build.
+
+if [ "$WITH_SETTINGS" = "yes" ]; then
+  FOX_ROOT=${FOX_ROOT:-"$ROOT/extern/fox-toolkit-phase2"}
+
+  # Autotools puts the library in lib/.libs, CMake in lib/.
+  fox_libdir() {
+    local build=$1 dir
+
+    for dir in "$build/lib/.libs" "$build/lib"; do
+      if [ -e "$dir/libFOX-2.0.so" ] || [ -e "$dir/libFOX-2.0.a" ]; then
+        echo "$dir"
+        return 0
+      fi
+    done
+
+    return 1
+  }
+
+  if [ -n "${FOX_BUILD:-}" ]; then
+    FOX_LIBDIR=$(fox_libdir "$FOX_BUILD") || FOX_LIBDIR=
+  else
+    FOX_BUILD=
+    FOX_LIBDIR=
+
+    for candidate in "$FOX_ROOT/tmp/build-fox2-linux" \
+                     "$FOX_ROOT/tmp/build-fox2-linux-cmake" \
+                     "$FOX_ROOT/tmp/build-fox2-wayland"; do
+      if [ -f "$candidate/include/fxver.h" ] && FOX_LIBDIR=$(fox_libdir "$candidate"); then
+        FOX_BUILD=$candidate
+        break
+      fi
+
+      FOX_LIBDIR=
+    done
+  fi
+
+  if [ -z "$FOX_BUILD" ] || [ -z "$FOX_LIBDIR" ] || [ ! -f "$FOX_BUILD/include/fxver.h" ]; then
+    echo "== skipping wsnow-settings: no native FOX 2 build found" >&2
+    echo "   build it with: $FOX_ROOT/scripts/build-fox2-linux.sh --release" >&2
+  else
+    echo "== settings against FOX in ${FOX_BUILD#${ROOT}/}"
+
+    SETTINGS_OBJ="$BUILD/settings-obj"
+    mkdir -p "$SETTINGS_OBJ"
+
+    # The generated fxver.h lives in the build tree, the headers in the source
+    # tree; the installed layout has both under one include directory.
+    SETTINGS_INCLUDES=(
+      -I "$ROOT/src"
+      -I "$ROOT/src/common"
+      -I "$ROOT/src/common/config"
+      -I "$ROOT/src/common/log"
+      -I "$ROOT/src/snow"
+      -I "$FOX_ROOT/fox2/include"
+      -I "$FOX_BUILD/include"
+      -I "$CPPUTILS/cpputilsshared"
+      -I "$CPPUTILS/cpputilsshared/cpputilsformat"
+      -I "$CPPUTILS/io"
+      -I "$CPPUTILS/thread"
+    )
+
+    # -Wno-deprecated-enum-enum-conversion: FOX combines its option flags as
+    # enums; that is the toolkit's style, not something this project changes.
+    SETTINGS_FLAGS=(-std=c++20 -O2 -g -Wall -Wextra
+                    -Wno-deprecated-declarations -Wno-deprecated-enum-enum-conversion
+                    "${SETTINGS_INCLUDES[@]}")
+
+    SETTINGS_SOURCES=(
+      "${CPPUTILS_SOURCES[@]}"
+      "$ROOT/src/common/config.cpp"
+      "$ROOT/src/common/config/Configfile2.cc"
+      "$ROOT/src/common/config/ConfigWinSnow.cc"
+      "$ROOT/src/common/config/ConfigGlobal.cc"
+      "$ROOT/src/snow/logging.cpp"
+      "$ROOT/src/settings/settingswindow.cpp"
+      "$ROOT/src/settings/main.cpp"
+    )
+
+    # FOX's own platform libraries, from the fox-config its build generated.
+    # Its -L points at the install prefix, so it is rewritten to the build
+    # tree; the rpath lets the binary run without installing FOX.
+    if [ -x "$FOX_BUILD/fox-config" ]; then
+      FOX_LIBS=$("$FOX_BUILD/fox-config" --libs | sed -E "s#-L[^ ]*#-L$FOX_LIBDIR#g")
+    else
+      FOX_LIBS="-L$FOX_LIBDIR -lFOX-2.0 -lX11 -lXext -lXcursor -lXrender -lXrandr \
+-lXfixes -lXi -lXft -lfreetype -lfontconfig -ldl -lpthread -lrt"
+    fi
+
+    SETTINGS_OBJECTS=()
+    for source in "${SETTINGS_SOURCES[@]}"; do
+      object="$SETTINGS_OBJ/$(echo "${source#${ROOT}/}" | tr '/' '_' | sed -E 's/\.(cc|cpp|c)$/.o/')"
+      SETTINGS_OBJECTS+=("$object")
+
+      if [ ! -f "$object" ] || [ "$source" -nt "$object" ] || [ "$NEWEST_HEADER" -nt "$object" ]; then
+        echo "== compile ${source#${ROOT}/}"
+        "$CXX" "${SETTINGS_FLAGS[@]}" -c "$source" -o "$object"
+      fi
+    done
+
+    echo "== link wsnow-settings"
+    "$CXX" "${SETTINGS_FLAGS[@]}" -o "$BUILD/wsnow-settings" \
+      "${SETTINGS_OBJECTS[@]}" $FOX_LIBS -Wl,-rpath,"$FOX_LIBDIR"
+
+    SETTINGS_BUILT=yes
+  fi
+fi
+
 echo "== done"
 ls -l "$BUILD/wsnow-wayland"
+if [ "${SETTINGS_BUILT:-no}" = "yes" ]; then
+  ls -l "$BUILD/wsnow-settings"
+fi

@@ -70,9 +70,19 @@ keeps the CPU cost low. It needs `wayland-client`, `wayland-scanner`,
 (KWin, sway, Hyprland, most wlroots compositors).
 
 ```bash
-scripts/build-wayland.sh   # -> build-wayland/wsnow-wayland
+# once, and only for the settings window
+extern/fox-toolkit-phase2/scripts/build-fox2-linux.sh --release
+
+scripts/build-wayland.sh   # -> build-wayland/wsnow-wayland and wsnow-settings
 build-wayland/wsnow-wayland --type snow --particles 150
+build-wayland/wsnow-settings   # the same FOX dialog, editing ~/.config/winsnow
 ```
+
+The settings window is built when a native FOX 2 build is found (override with
+`FOX_BUILD=…`); `--no-settings` skips it. It is linked with an rpath into the
+FOX build tree, so FOX does not have to be installed. Windows-only options in
+it (the autostart checkbox) are simply absent here, and a saved file takes
+effect the next time the engine starts.
 
 Snow can lie on window tops too. On KWin, install the bundled KWin script once
 (it pushes window rectangles over D-Bus):

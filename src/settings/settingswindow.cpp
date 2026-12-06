@@ -20,7 +20,9 @@
 
 #include "logging.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstdio>
 
@@ -36,6 +38,7 @@ FXIMPLEMENT( SettingsWindow, FXDialogBox, SettingsWindowMap, ARRAYNUMBER( Settin
 
 namespace {
 
+#ifdef _WIN32
 /// Window message the engine listens for; identical in both processes because
 /// `RegisterWindowMessage` is system wide.
 UINT reloadConfigMessage()
@@ -44,6 +47,7 @@ UINT reloadConfigMessage()
 
     return id;
 }
+#endif
 
 FXColor toFoxColor( std::uint32_t color )
 {
@@ -55,6 +59,7 @@ std::uint32_t fromFoxColor( FXColor color )
     return static_cast<std::uint32_t>( color ) & 0x00FFFFFFu;
 }
 
+#ifdef _WIN32
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValue[] = L"WinSnow";
 
@@ -146,6 +151,39 @@ bool setAutostart( bool enable )
     return result == ERROR_SUCCESS;
 }
 
+/// Asks a running engine to re-read the file. Broadcasting reaches the hidden
+/// control window of wsnow.exe; a system without a running engine simply
+/// ignores the message.
+void reloadRunningEngine()
+{
+    const UINT message = reloadConfigMessage();
+
+    if( message != 0 ) {
+        PostMessageW( HWND_BROADCAST, message, 0, 0 );
+    }
+}
+
+#else
+
+// Windows-only for now: the Unix build has no Run key and no engine message
+// loop, so the checkbox is not offered and a saved file takes effect the next
+// time the engine starts.
+[[maybe_unused]] bool autostartEnabled()
+{
+    return false;
+}
+
+[[maybe_unused]] bool setAutostart( bool )
+{
+    return true;
+}
+
+void reloadRunningEngine()
+{
+}
+
+#endif
+
 } // namespace
 
 SettingsWindow::SettingsWindow( FXApp * app, const std::string & configPath )
@@ -222,6 +260,7 @@ SettingsWindow::SettingsWindow( FXApp * app, const std::string & configPath )
                                  CHECKBUTTON_NORMAL | LAYOUT_LEFT );
     m_lying->setTipText( "Snow piles up on the top edge of windows and on the taskbar. Snow only." );
 
+#ifdef _WIN32
     m_autostart = new FXCheckButton( root, "&Start WinSnow when Windows starts", nullptr, 0,
                                      CHECKBUTTON_NORMAL | LAYOUT_LEFT );
 
@@ -229,6 +268,7 @@ SettingsWindow::SettingsWindow( FXApp * app, const std::string & configPath )
         m_autostart->disable();
         m_autostart->setTipText( "wsnow.exe was not found next to this program." );
     }
+#endif
 
     m_status = new FXLabel( root, "", nullptr, LAYOUT_FILL_X | JUSTIFY_LEFT );
 
@@ -272,7 +312,9 @@ void SettingsWindow::showConfig( const Config & config )
     m_behind->setCheck( config.behind_windows );
     m_lying->setCheck( config.lying_snow );
     m_height->setValue( config.snow_height_cm );
+#ifdef _WIN32
     m_autostart->setCheck( autostartEnabled() );
+#endif
 }
 
 Config SettingsWindow::collect() const
@@ -285,8 +327,8 @@ Config SettingsWindow::collect() const
     config.scale = m_scale->getValue();
     config.color = fromFoxColor( m_color->getRGBA() );
     config.ignore_monitors = parseMonitorList( m_ignore->getText().text() );
-    config.behind_windows = m_behind->getCheck() == TRUE;
-    config.lying_snow = m_lying->getCheck() == TRUE;
+    config.behind_windows = m_behind->getCheck() != 0;
+    config.lying_snow = m_lying->getCheck() != 0;
     config.snow_height_cm = m_height->getValue();
 
     return config;
@@ -307,14 +349,7 @@ bool SettingsWindow::save()
         return false;
     }
 
-    // Ask a running engine to re-read the file. Broadcasting reaches the
-    // hidden control window of wsnow.exe; a system without a running engine
-    // simply ignores the message.
-    const UINT message = reloadConfigMessage();
-
-    if( message != 0 ) {
-        PostMessageW( HWND_BROADCAST, message, 0, 0 );
-    }
+    reloadRunningEngine();
 
     m_status->setText( FXString( "Saved to " ) + m_configPath.c_str() );
     wsn::logMessage( "settings saved to '%s'", m_configPath.c_str() );
@@ -326,6 +361,7 @@ bool SettingsWindow::save()
 /// Rewriting it while enabled keeps it pointing at the current wsnow.exe.
 bool SettingsWindow::saveAutostart()
 {
+#ifdef _WIN32
     if( !m_autostart->isEnabled() ) {
         return true;
     }
@@ -342,6 +378,9 @@ bool SettingsWindow::saveAutostart()
     wsn::logMessage( "settings: autostart %s", wanted ? "enabled" : "disabled" );
 
     return true;
+#else
+    return true;
+#endif
 }
 
 long SettingsWindow::onCmdApply( FXObject *, FXSelector, void * )
