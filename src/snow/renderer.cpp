@@ -19,6 +19,7 @@
 #include "renderer.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 
@@ -85,6 +86,74 @@ inline void blendPixel( std::uint32_t * buffer, int width, int height, int x, in
 
     buffer[index] = over( fade( source, factor ), buffer[index] );
 }
+
+/// Scales the colour channels of a premultiplied pixel and keeps its alpha, so
+/// the pixel gets darker without letting more of the background through. Every
+/// factor is 0..255; `rgb <= alpha` still holds afterwards.
+inline std::uint32_t shade( std::uint32_t pixel, std::uint32_t red,
+                            std::uint32_t green, std::uint32_t blue )
+{
+    const std::uint32_t alpha = pixel >> 24;
+    const std::uint32_t r = ((pixel >> 16) & 0xFFu) * red / 255u;
+    const std::uint32_t g = ((pixel >>  8) & 0xFFu) * green / 255u;
+    const std::uint32_t b = ( pixel        & 0xFFu) * blue / 255u;
+
+    return (alpha << 24) | (r << 16) | (g << 8) | b;
+}
+
+/// Cheap 32 bit mixer for the surface texture.
+inline std::uint32_t mix( std::uint32_t value )
+{
+    value ^= value >> 16;
+    value *= 0x7feb352du;
+    value ^= value >> 15;
+    value *= 0x846ca68bu;
+    value ^= value >> 16;
+
+    return value;
+}
+
+/// Smooth one dimensional value noise in [-1, 1]: one new value every `cell`
+/// columns, interpolated in between. Deterministic, so the snow surface does not
+/// flicker from frame to frame.
+float columnNoise( int column, int cell, std::uint32_t seed )
+{
+    if( cell < 1 ) {
+        cell = 1;
+    }
+
+    const int index = (column >= 0) ? column / cell : -((-column + cell - 1) / cell);
+    const float f = static_cast<float>( column - index * cell ) / static_cast<float>( cell );
+    const float smooth = f * f * (3.0f - 2.0f * f);
+
+    const auto valueAt = [seed]( int at ) {
+        return static_cast<float>( mix( static_cast<std::uint32_t>( at ) * 0x9e3779b9u ^ seed ) & 0xFFFFu )
+             / 32767.5f - 1.0f;
+    };
+
+    const float a = valueAt( index );
+    const float b = valueAt( index + 1 );
+
+    return a + (b - a) * smooth;
+}
+
+/// Fixed per pixel brightness wobble for the body of a pile, -4..3. A table
+/// instead of a hash keeps the inner loop cheap: lying snow covers a lot of
+/// pixels every frame.
+constexpr std::array<int, 256> makeGrain()
+{
+    std::array<int, 256> table{};
+    std::uint32_t state = 0x2545f491u;
+
+    for( std::size_t i = 0; i < table.size(); ++i ) {
+        state = state * 1664525u + 1013904223u;
+        table[i] = static_cast<int>( state >> 29 ) - 4;
+    }
+
+    return table;
+}
+
+constexpr std::array<int, 256> GRAIN = makeGrain();
 
 } // namespace
 
@@ -225,9 +294,48 @@ void renderPiles( const Piles & piles,
     const std::uint32_t blue  = ( color        & 0xFFu) * PILE_ALPHA / 255u;
     const std::uint32_t pixel = (PILE_ALPHA << 24) | (red << 16) | (green << 8) | blue;
 
+    // Shading along the height of a pile: the crest catches the light, the snow
+    // that touches the window sits in a slightly blue shadow. The factors scale
+    // the colour, so a dark --color stays dark and never turns grey.
+    constexpr int CREST_RED = 255, CREST_GREEN = 255, CREST_BLUE = 255;
+    constexpr int BASE_RED = 212, BASE_GREEN = 222, BASE_BLUE = 242;
+
+    // The tone of a pixel only depends on how deep it lies in the pile, so it is
+    // precomputed in a few steps (once per grain value) and the inner loop just
+    // picks an entry. Piles cover a lot of pixels every frame.
+    constexpr int TONE_STEPS = 32;
+    constexpr int GRAIN_VALUES = 8;      // GRAIN holds -4..3
+    constexpr int GRAIN_OFFSET = 4;
+
+    static_assert( TONE_STEPS * GRAIN_VALUES <= 512, "palette stays small" );
+
+    const auto tint = []( int crest, int base, float t ) {
+        return crest + static_cast<int>( std::lround( static_cast<float>( base - crest ) * t ) );
+    };
+
+    std::uint32_t palette[TONE_STEPS * GRAIN_VALUES];
+
+    for( int step = 0; step < TONE_STEPS; ++step ) {
+        const float t = static_cast<float>( step ) / static_cast<float>( TONE_STEPS - 1 );
+        const int stepRed = tint( CREST_RED, BASE_RED, t );
+        const int stepGreen = tint( CREST_GREEN, BASE_GREEN, t );
+        const int stepBlue = tint( CREST_BLUE, BASE_BLUE, t );
+
+        for( int grain = 0; grain < GRAIN_VALUES; ++grain ) {
+            const int offset = grain - GRAIN_OFFSET;
+
+            palette[step * GRAIN_VALUES + grain] =
+                shade( pixel,
+                       static_cast<std::uint32_t>( std::clamp( stepRed + offset, 0, 255 ) ),
+                       static_cast<std::uint32_t>( std::clamp( stepGreen + offset, 0, 255 ) ),
+                       static_cast<std::uint32_t>( std::clamp( stepBlue + offset, 0, 255 ) ) );
+        }
+    }
+
     for( std::size_t index = 0; index < piles.ledgeCount(); ++index ) {
         const Ledge & ledge = piles.ledge( index );
         const int sink = (ledge.id != 0) ? 1 : 0;
+        const std::uint32_t seed = mix( static_cast<std::uint32_t>( ledge.id ) ^ 0x51ed270bu );
 
         for( const Span & span : ledge.visible ) {
             const int first = std::max( span.first, 0 );
@@ -240,25 +348,57 @@ void renderPiles( const Piles & piles,
                     continue;
                 }
 
-                const int whole = static_cast<int>( pile );
+                const int whole = std::max( 1, static_cast<int>( pile ) );
 
                 // The pile sinks one pixel into a window so no seam shows between
                 // the snow and the window edge. The piles are drawn first into a
                 // cleared buffer, so full rows can be stored without blending.
                 const int bottom = ledge.y + sink - 1;
-                const int top = std::max( bottom - whole + 1, 0 );
 
-                for( int row = std::min( bottom, height - 1 ); row >= top; --row ) {
-                    buffer[static_cast<std::size_t>( row ) * static_cast<std::size_t>( width )
-                           + static_cast<std::size_t>( x )] = pixel;
+                // The crest is not a clean arc: a slow undulation plus a finer
+                // ripple, both growing with the pile, so a thin layer stays
+                // smooth while a deep drift gets an uneven, wind shaped top.
+                const float relief = std::min( 6.0f, static_cast<float>( whole ) * 0.07f );
+                const float ripple = 0.70f * columnNoise( x, 37, seed )
+                                   + 0.30f * columnNoise( x, 9, seed ^ 0x2545f491u );
+
+                int top = bottom - whole + 1 - static_cast<int>( std::lround( relief * ripple ) );
+                top = std::max( top, 0 );
+
+                if( top > bottom ) {
+                    continue;
                 }
 
-                // The fractional part becomes a fainter layer on top.
-                const float rest = pile - static_cast<float>( whole );
+                const int rows = std::max( bottom - top, 1 );
+                const int firstRow = std::min( bottom, height - 1 );
 
-                if( rest >= 0.05f ) {
-                    blendPixel( buffer, width, height, x, bottom - whole, pixel,
-                                static_cast<std::uint32_t>( rest * 255.0f ) );
+                if( firstRow < top ) {
+                    continue;
+                }
+
+                // One palette step per row, in fixed point, so the inner loop
+                // needs no division.
+                const int stepSize = ( (TONE_STEPS - 1) << 16 ) / rows;
+                int scaled = ( firstRow - top ) * stepSize;
+                int row = firstRow;
+
+                // The body is opaque; blending is only needed at the crest.
+                for( ; row >= top + 2; --row, scaled -= stepSize ) {
+                    const int grain = GRAIN[( (row & 15) << 4 ) | (x & 15)] + GRAIN_OFFSET;
+                    const std::uint32_t tone = palette[(scaled >> 16) * GRAIN_VALUES + grain];
+
+                    buffer[static_cast<std::size_t>( row ) * static_cast<std::size_t>( width )
+                           + static_cast<std::size_t>( x )] = tone;
+                }
+
+                // The two top rows are faded in, which gives the pile a soft
+                // grainy edge instead of a cut out silhouette.
+                for( ; row >= top; --row, scaled -= stepSize ) {
+                    const int grain = GRAIN[( (row & 15) << 4 ) | (x & 15)] + GRAIN_OFFSET;
+                    const std::uint32_t tone = palette[(scaled >> 16) * GRAIN_VALUES + grain];
+
+                    blendPixel( buffer, width, height, x, row, tone,
+                                (row == top) ? 150u : 215u );
                 }
             }
         }

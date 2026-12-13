@@ -242,6 +242,93 @@ void testRenderFrame()
               << ", " << visible << " visible pixels" << std::endl;
 }
 
+void testRenderPileShading()
+{
+    constexpr int width = 160;
+    constexpr int height = 140;
+    constexpr int windowTop = 100;
+
+    std::vector<std::uint32_t> buffer( static_cast<std::size_t>( width ) * height, 0u );
+
+    wsn::Piles piles;
+    piles.configure( true, 1, 60.0 );
+
+    wsn::WindowRect rect;
+    rect.id = 3;
+    rect.left = 10;
+    rect.top = windowTop;
+    rect.right = 150;
+    rect.bottom = 40;
+
+    piles.setLedges( wsn::buildLedges( { rect }, width, height, false ) );
+
+    // Fill the drift to its limit.
+    for( int round = 0; round < 80; ++round ) {
+        for( int x = 10; x < 150; ++x ) {
+            for( int i = 0; i < 25; ++i ) {
+                piles.land( x, 95.0, x, 101.0 );
+            }
+        }
+    }
+
+    wsn::renderPiles( piles, buffer.data(), width, height, 0xFFFFFFu );
+
+    const auto at = [&]( int x, int y ) {
+        return buffer[static_cast<std::size_t>( y ) * static_cast<std::size_t>( width )
+                      + static_cast<std::size_t>( x )];
+    };
+
+    const auto alphaOf = []( std::uint32_t pixel ) { return (pixel >> 24) & 0xFFu; };
+    const auto redOf = []( std::uint32_t pixel ) { return (pixel >> 16) & 0xFFu; };
+    const auto blueOf = []( std::uint32_t pixel ) { return pixel & 0xFFu; };
+
+    int top = -1;
+    int bottom = -1;
+
+    for( int y = 0; y < windowTop; ++y ) {
+        if( alphaOf( at( 80, y ) ) == 0u ) {
+            continue;
+        }
+
+        if( top < 0 ) {
+            top = y;
+        }
+
+        bottom = y;
+    }
+
+    check( top >= 0 && bottom > top + 8, "the drift is drawn above the window" );
+
+    if( top < 0 || bottom <= top + 8 ) {
+        return;
+    }
+
+    check( alphaOf( at( 80, top ) ) < alphaOf( at( 80, top + 3 ) ), "the crest has a soft edge" );
+    check( redOf( at( 80, top + 3 ) ) > redOf( at( 80, bottom ) ),
+           "the crest is brighter than the snow near the window" );
+    check( blueOf( at( 80, bottom ) ) > redOf( at( 80, bottom ) ),
+           "the snow near the window sits in a bluish shadow" );
+
+    int uneven = 0;
+
+    for( int x = 30; x < 130; ++x ) {
+        for( int y = 0; y < windowTop; ++y ) {
+            if( alphaOf( at( x, y ) ) == 0u ) {
+                continue;
+            }
+
+            if( y != top ) {
+                ++uneven;
+            }
+
+            break;
+        }
+    }
+
+    check( uneven > 20, "the crest is uneven, not a clean arc" );
+    checkPremultiplied( buffer, "shaded pile" );
+}
+
 void testRenderEmptyEngine()
 {
     wsn::SpriteCache cache;
@@ -293,6 +380,7 @@ int main()
     testFadeKeepsPremultiplied();
     testOverCompositing();
     testRenderFrame();
+    testRenderPileShading();
     testRenderEmptyEngine();
     testRenderHandlesNullBuffer();
 

@@ -51,6 +51,11 @@ void blitSprite( std::uint32_t * buffer, int width, int height,
 /// Draws the snow lying on the ledges, without clearing the buffer. Does
 /// nothing while the piles are disabled. `render()` calls it first: full rows
 /// are stored, not blended, so it belongs on a freshly cleared buffer.
+///
+/// The pile is shaded from a bright crest down to a bluish shadow where it
+/// touches the window, its crest is uneven (deterministic, so it does not
+/// flicker) and its body carries a little grain, so a deep drift does not look
+/// like a flat white slab.
 void renderPiles( const Piles & piles,
                   std::uint32_t * buffer, int width, int height,
                   std::uint32_t color );
