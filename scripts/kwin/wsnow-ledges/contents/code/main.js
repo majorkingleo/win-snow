@@ -27,6 +27,11 @@
 //   END
 //
 // Coordinates are KWin's global (logical) compositor coordinates.
+//
+// Only windows the user can see right now are sent: a window on another
+// virtual desktop or activity, a minimized one, or a session with "show
+// desktop" on has no snow on it. A new snapshot is pushed whenever that
+// visibility can change, so leaving a desktop does not leave its piles behind.
 
 var SERVICE = "org.winsnow.WindowProvider";
 var PATH    = "/org/winsnow/WindowProvider";
@@ -43,15 +48,66 @@ function windowList() {
     return [];
 }
 
+// "Show desktop" hides every window without changing any geometry.
+function showingDesktop() {
+    try {
+        return workspace.showingDesktop === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+function onCurrentDesktop(w) {
+    try {
+        if (w.onAllDesktops) {
+            return true;
+        }
+
+        var desktops = w.desktops;
+
+        // No list (older API): do not hide a window we cannot place.
+        if (!desktops || !desktops.length) {
+            return true;
+        }
+
+        return desktops.includes(workspace.currentDesktop);
+    } catch (e) {
+        return true;
+    }
+}
+
+function onCurrentActivity(w) {
+    try {
+        var activities = w.activities;
+
+        if (!activities || !activities.length) {
+            return true;
+        }
+
+        return activities.includes(workspace.currentActivity);
+    } catch (e) {
+        return true;
+    }
+}
+
+function visibleNow(w) {
+    if (w.deleted || w.minimized || w.skipTaskbar) {
+        return false;
+    }
+
+    return onCurrentDesktop(w) && onCurrentActivity(w);
+}
+
 function snapshot() {
     var out = "BEGIN\n";
     var list = windowList();
+    var visible = !showingDesktop();
 
     for (var i = 0; i < list.length; ++i) {
         var w = list[i];
 
         try {
-            if (w.deleted || w.minimized || w.skipTaskbar) {
+            if (!visible || !visibleNow(w)) {
                 continue;
             }
 
@@ -82,12 +138,37 @@ function push() {
     callDBus(SERVICE, PATH, IFACE, "Update", snapshot());
 }
 
+// Every per-window property that changes whether the window is visible, or
+// where its top edge is. A missing signal (other KWin version) only means that
+// window is refreshed on the next global event instead.
+var WINDOW_SIGNALS = [
+    "frameGeometryChanged",
+    "minimizedChanged",
+    "desktopsChanged",
+    "activitiesChanged",
+    "skipTaskbarChanged",
+    "closed"
+];
+
 function watch(w) {
+    for (var i = 0; i < WINDOW_SIGNALS.length; ++i) {
+        try {
+            var signal = w[WINDOW_SIGNALS[i]];
+
+            if (signal && typeof signal.connect === "function") {
+                signal.connect(push);
+            }
+        } catch (e) {
+        }
+    }
+}
+
+function connect(signal, handler) {
     try {
-        w.frameGeometryChanged.connect(push);
+        if (signal && typeof signal.connect === "function") {
+            signal.connect(handler);
+        }
     } catch (e) {
-        // Older/newer API: ignoring the per-window signal just means this
-        // window is refreshed on the next global event instead.
     }
 }
 
@@ -98,17 +179,18 @@ function init() {
         watch(list[i]);
     }
 
-    if (workspace.windowAdded) {
-        workspace.windowAdded.connect(function (w) { watch(w); push(); });
-    }
+    connect(workspace.windowAdded, function (w) { watch(w); push(); });
+    connect(workspace.windowRemoved, push);
+    connect(workspace.windowActivated, push);
 
-    if (workspace.windowRemoved) {
-        workspace.windowRemoved.connect(push);
-    }
-
-    if (workspace.windowActivated) {
-        workspace.windowActivated.connect(push);
-    }
+    // Switching desktops or activities, adding, removing or renaming virtual
+    // desktops and "show desktop" all change which windows are visible
+    // without touching any geometry.
+    connect(workspace.currentDesktopChanged, push);
+    connect(workspace.currentActivityChanged, push);
+    connect(workspace.desktopsChanged, push);
+    connect(workspace.activitiesChanged, push);
+    connect(workspace.showingDesktopChanged, push);
 
     push();
 

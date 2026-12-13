@@ -510,7 +510,8 @@ is `none`, log a single explanatory line and keep snow falling without piles.
 - **FIFO (no compositor dependency):** echo a snapshot, observe piles on the
   fake ledge; echo a moved rect and observe the snow get shaken off.
 - **D-Bus (no KWin script):** `gdbus call … Update …`.
-- **KWin:** real windows, drag/resize/minimize, closed window → pile flushed.
+- **KWin:** real windows, drag/resize/minimize, closed window → pile flushed;
+  switch virtual desktops and activities → no pile left behind.
 - **Regression:** with `window_provider = none`, behaviour must match the
   current backend exactly (snow still falls, no piles).
 - **Leaks:** run under `valgrind` for a start/run/exit cycle, as for the base
@@ -537,6 +538,14 @@ is `none`, log a single explanatory line and keep snow falling without piles.
   method calls are fine; only the *Wayland* plasma protocol is single-client.
 - **Panel/desktop:** `skipTaskbar` windows (desktop, panel) are filtered out by
   the script; the floor remains the bottom of the layer.
+- **Virtual desktops, activities, show desktop:** a window on another desktop or
+  activity is not visible, so the script leaves it out of the snapshot. The
+  script pushes a new snapshot on `currentDesktopChanged`,
+  `currentActivityChanged`, `desktopsChanged`, `activitiesChanged`,
+  `showingDesktopChanged` and the per-window `desktopsChanged` /
+  `activitiesChanged` / `minimizedChanged` signals. Without that, a pile stayed
+  where a window of the desktop you left had been (KWin only: the script is the
+  only provider so far).
 
 ---
 
