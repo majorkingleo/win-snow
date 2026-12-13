@@ -106,17 +106,13 @@ std::vector<Ledge> buildLedges( const std::vector<WindowRect> & windows,
         return ledges;
     }
 
-    // Spans of the row `row` covered by the windows that can hide something
-    // there: every window with `all`, otherwise only those above `self`.
-    auto blockersOf = [&windows]( int row, std::size_t self, bool all ) {
+    // Spans of the row `row` covered by the windows above `self`: the only ones
+    // that can hide a pile drawn on top of the other windows.
+    auto blockersOf = [&windows]( int row, std::size_t self ) {
         std::vector<Span> blockers;
 
-        for( std::size_t j = 0; j < windows.size(); ++j ) {
+        for( std::size_t j = 0; j < self; ++j ) {
             const WindowRect & other = windows[j];
-
-            if( j == self || (!all && j > self) ) {
-                continue;
-            }
 
             if( other.top <= row && other.bottom > row ) {
                 blockers.emplace_back( other.left, other.right );
@@ -146,29 +142,32 @@ std::vector<Ledge> buildLedges( const std::vector<WindowRect> & windows,
         ledge.x1 = window.right;
         ledge.y = window.top;
 
-        // Behind the windows everything that covers the row above the edge hides
-        // the pile; on top of the windows only the windows above it do.
-        ledge.visible = subtractSpans( std::max( window.left, 0 ), std::min( window.right, width ),
-                                       blockersOf( window.top - 1, i, behind ) );
+        // Under the windows the compositor hides what a window covers, row by
+        // row, so the ledge stays whole and a drift simply continues behind an
+        // overlapping window. Cutting the span here would end the pile in a
+        // vertical wall wherever another window covered only its lower rows.
+        // Above the windows only the windows above this one hide its pile.
+        const int left = std::max( window.left, 0 );
+        const int right = std::min( window.right, width );
+
+        ledge.visible = behind ? std::vector<Span>{ { left, right } }
+                               : subtractSpans( left, right, blockersOf( window.top - 1, i ) );
 
         if( !ledge.visible.empty() ) {
             ledges.push_back( std::move( ledge ) );
         }
     }
 
-    // The floor is the bottom of the layer, i.e. the top of the taskbar.
+    // The floor is the bottom of the layer, i.e. the top of the taskbar. Windows
+    // can stand on it, but under the windows they hide their part of it anyway.
     Ledge floor;
     floor.id = 0;
     floor.x0 = 0;
     floor.x1 = width;
     floor.y = height;
-    floor.visible = subtractSpans( 0, width,
-                                   behind ? blockersOf( height - 1, windows.size(), true )
-                                          : std::vector<Span>() );
+    floor.visible = { { 0, width } };
 
-    if( !floor.visible.empty() ) {
-        ledges.push_back( std::move( floor ) );
-    }
+    ledges.push_back( std::move( floor ) );
 
     return ledges;
 }

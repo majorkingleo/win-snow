@@ -59,9 +59,12 @@ std::vector<Span> subtractSpans( int first, int last, std::vector<Span> blockers
 /// Builds the ledges of one layer.
 ///
 /// `windows` is ordered from the topmost window down and is already in layer
-/// coordinates. `behind` says the layer is drawn behind every window, so any
-/// window hides what lies above another window's top edge; otherwise only the
-/// windows above it do. The floor is the bottom edge of the layer.
+/// coordinates. `behind` says the layer is drawn behind every window, so the
+/// compositor hides the covered part of a pile row by row: every ledge then
+/// spans its whole window, and snow keeps lying behind a window that overlaps
+/// it. Without `behind` the layer is on top of the windows, so only the windows
+/// above a pile hide it and its ledge is cut where they cover the row above it.
+/// The floor always spans the layer.
 std::vector<Ledge> buildLedges( const std::vector<WindowRect> & windows,
                                 int width, int height, bool behind );
 

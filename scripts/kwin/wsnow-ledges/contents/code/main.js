@@ -48,6 +48,31 @@ function windowList() {
     return [];
 }
 
+// The snapshot has to be ordered topmost first: with the snow drawn on top of
+// the windows, only the windows above a pile may hide it. workspace.windowList()
+// is in no particular order, workspace.stackingOrder goes from the bottom up.
+function stackedWindowList() {
+    var order = null;
+
+    try {
+        order = workspace.stackingOrder;
+    } catch (e) {
+        order = null;
+    }
+
+    if (!order || !order.length) {
+        return windowList();
+    }
+
+    var topmostFirst = [];
+
+    for (var i = order.length - 1; i >= 0; --i) {
+        topmostFirst.push(order[i]);
+    }
+
+    return topmostFirst;
+}
+
 // "Show desktop" hides every window without changing any geometry.
 function showingDesktop() {
     try {
@@ -100,7 +125,7 @@ function visibleNow(w) {
 
 function snapshot() {
     var out = "BEGIN\n";
-    var list = windowList();
+    var list = stackedWindowList();
     var visible = !showingDesktop();
 
     for (var i = 0; i < list.length; ++i) {
@@ -174,7 +199,6 @@ function connect(signal, handler) {
 
 function init() {
     var list = windowList();
-
     for (var i = 0; i < list.length; ++i) {
         watch(list[i]);
     }

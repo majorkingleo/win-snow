@@ -418,14 +418,15 @@ The engine already does the rest: `Engine::update()` lands flakes onto
 `Piles`, shakes snow off moved windows (`takeReleased()` + `blow()`), and
 flushes piles of closed windows. **No engine change is required.**
 
-### Ordering accuracy (known approximation)
+### Ordering
 
 `buildLedges()` expects windows **topmost first** so it knows which windows
-cover which. `workspace.windowList()` is not guaranteed to be in stacking
-order. First cut: accept the list order (piles may occasionally be clipped by a
-window that is actually below). If KWin exposes a stacking accessor
-(`workspace.stackingOrder` or a `stackingOrder` property), sort by it; verify
-during Phase 3 and document the result.
+cover which. The Windows backend gets that order from `EnumWindows`;
+`workspace.windowList()` is in no particular order, but
+`workspace.stackingOrder` is, bottom to top, so the script reverses it before
+building the snapshot (verified live with two overlapping windows: the front
+one ends up first). The old list order made the snow drawn on top of the
+windows ignore a covering window that happened to be listed later.
 
 ### Rendering / Z-order note
 
@@ -434,6 +435,13 @@ window's top edge would then be hidden *by that window*. For clearly visible
 lying snow, run with `--behind-windows off` (the `OVERLAY` layer), which
 matches the Windows topmost behaviour. Mention this in the README/plan; do not
 silently change the default.
+
+Behind the windows a ledge is left whole on purpose: the compositor already
+hides the covered part of a pile, row by row, so a drift can continue behind an
+overlapping window and stick out above it. Clipping the ledge where another
+window covered the row above the top edge (the earlier behaviour) chopped every
+such pile off with a vertical wall of snow at that window's edge, which looked
+like the snow belonged to the wrong window.
 
 ---
 
@@ -528,7 +536,9 @@ is `none`, log a single explanatory line and keep snow falling without piles.
   positions share the compositor's logical space and converts with the output
   scale. Mixed-DPI multi-monitor layouts may be off by the scale factor; verify
   on a scale=2 output and document. Only the tested scale-1 case is guaranteed.
-- **Ordering:** stacking order is approximate until verified (§8).
+- **Ordering:** only the windows in the snapshot matter; the KWin script sends
+  them topmost first (§8). A stale provider can still make the snow lag behind
+  a window that just moved.
 - **Fractional coordinates:** KWin reports animated geometry as floats
   (`335.289…`); round with `std::lround`.
 - **Script lifecycle:** if the KWin script is disabled, snapshots stop; the app

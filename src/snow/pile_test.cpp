@@ -128,7 +128,9 @@ void testLedgesOnTop()
 
 void testLedgesBehind()
 {
-    // Behind the windows the window below hides what lies above the upper one.
+    // Under the windows every ledge stays whole: the compositor hides the part
+    // a window covers, row by row, so a drift continues behind a window that
+    // overlaps it instead of ending in a vertical wall at its edge.
     const std::vector<wsn::WindowRect> windows = {
         window( 1, 100, 250, 300, 350 ),
         window( 2, 200, 100, 500, 400 ),
@@ -137,20 +139,77 @@ void testLedgesBehind()
     const std::vector<wsn::Ledge> ledges = wsn::buildLedges( windows, WIDTH, HEIGHT, true );
 
     const wsn::Ledge * upper = findLedge( ledges, 1 );
+    const wsn::Ledge * lower = findLedge( ledges, 2 );
+    const wsn::Ledge * floor = findLedge( ledges, 0 );
 
-    check( upper != nullptr, "ledge of the upper window" );
+    check( upper != nullptr && lower != nullptr && floor != nullptr,
+           "every window keeps its ledge and the floor stays" );
 
-    if( upper != nullptr ) {
-        check( upper->visible == std::vector<wsn::Span>( { {100, 200} } ), "a window below also hides the pile behind" );
+    if( upper == nullptr || lower == nullptr || floor == nullptr ) {
+        return;
     }
 
-    // Both windows reach the bottom: the floor is covered.
+    check( upper->visible == std::vector<wsn::Span>( { {100, 300} } ),
+           "a window below does not cut the pile behind it" );
+    check( lower->visible == std::vector<wsn::Span>( { {200, 500} } ),
+           "a window above does not cut the pile behind it either" );
+    check( floor->visible == std::vector<wsn::Span>( { {0, WIDTH} } ), "the floor spans the layer" );
+
+    // Both windows reach the bottom: the floor ledge stays, a window only hides
+    // its own part of it.
     const std::vector<wsn::WindowRect> tall = { window( 3, 0, 100, WIDTH, HEIGHT ) };
     const std::vector<wsn::Ledge> covered = wsn::buildLedges( tall, WIDTH, HEIGHT, true );
 
-    check( findLedge( covered, 0 ) == nullptr, "a maximized window hides the floor when drawing behind" );
-    check( findLedge( wsn::buildLedges( tall, WIDTH, HEIGHT, false ), 0 ) != nullptr,
-           "the floor stays visible when drawing on top" );
+    check( findLedge( covered, 0 ) != nullptr, "a maximized window leaves the floor ledge" );
+}
+
+void testSnowBehindAnOverlappingWindow()
+{
+    // Window 1 is in front and covers the top edge of window 2 from 200 to 400.
+    const std::vector<wsn::WindowRect> windows = {
+        window( 1, 100, 100, 400, 500 ),
+        window( 2, 200, 300, 700, 600 ),
+    };
+
+    wsn::Piles behind;
+    behind.configure( true, 1 );
+    behind.setLedges( wsn::buildLedges( windows, WIDTH, HEIGHT, true ), &windows );
+
+    std::size_t index = 0;
+
+    for( std::size_t i = 0; i < behind.ledgeCount(); ++i ) {
+        if( behind.ledge( i ).id == 2 ) {
+            index = i;
+        }
+    }
+
+    // x = 250 lies behind window 1.
+    for( int i = 0; i < 200; ++i ) {
+        behind.land( 250.0, 298.0, 250.0, 301.0 );
+    }
+
+    check( behind.height( index, 250 ) > 0.0f,
+           "under the windows snow also lands where another window covers the ledge" );
+
+    // On top of the windows the covering window keeps the snow off that part.
+    wsn::Piles ontop;
+    ontop.configure( true, 1 );
+    ontop.setLedges( wsn::buildLedges( windows, WIDTH, HEIGHT, false ), &windows );
+
+    index = 0;
+
+    for( std::size_t i = 0; i < ontop.ledgeCount(); ++i ) {
+        if( ontop.ledge( i ).id == 2 ) {
+            index = i;
+        }
+    }
+
+    for( int i = 0; i < 200; ++i ) {
+        ontop.land( 250.0, 298.0, 250.0, 301.0 );
+    }
+
+    checkEqual( ontop.height( index, 250 ), 0.0f,
+                "above the windows the covering window keeps the ledge clear" );
 }
 
 void testLedgesSkipped()
@@ -558,6 +617,7 @@ int main()
     testSubtractSpans();
     testLedgesOnTop();
     testLedgesBehind();
+    testSnowBehindAnOverlappingWindow();
     testLedgesSkipped();
     testLanding();
     testPileFollowsWindow();

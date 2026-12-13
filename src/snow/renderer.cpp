@@ -332,8 +332,12 @@ void renderPiles( const Piles & piles,
         }
     }
 
-    for( std::size_t index = 0; index < piles.ledgeCount(); ++index ) {
-        const Ledge & ledge = piles.ledge( index );
+    // Bottom of the stack first: the body of a pile is stored, not blended, so
+    // the topmost window's snow has to be written last to stay in front where
+    // two drifts share a column.
+    for( std::size_t index = piles.ledgeCount(); index > 0; --index ) {
+        const std::size_t ledgeIndex = index - 1;
+        const Ledge & ledge = piles.ledge( ledgeIndex );
         const int sink = (ledge.id != 0) ? 1 : 0;
         const std::uint32_t seed = mix( static_cast<std::uint32_t>( ledge.id ) ^ 0x51ed270bu );
 
@@ -342,7 +346,7 @@ void renderPiles( const Piles & piles,
             const int last = std::min( span.second, width );
 
             for( int x = first; x < last; ++x ) {
-                const float pile = piles.height( index, x );
+                const float pile = piles.height( ledgeIndex, x );
 
                 if( pile < 0.05f ) {
                     continue;
