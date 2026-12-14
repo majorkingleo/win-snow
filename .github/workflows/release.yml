@@ -1,0 +1,77 @@
+name: release
+
+# Builds the Windows zip for a tag. The job calls the same script the maintainer
+# runs locally, so there is no second set of build steps to keep in sync (see
+# packaging/container/*).
+#
+# Nothing is uploaded anywhere until the "publish" job runs, which needs the
+# build to succeed.
+#
+# The action majors are the current ones: GitHub forces actions that still
+# declare Node.js 20 onto Node.js 24 and prints a deprecation warning for every
+# use (checkout@v4 and upload-artifact@v4 produced one per job).
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  win64:
+    name: win64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0      # gen-version.sh wants the commit hash
+
+      # The build happens in the container that matches it, driven by the script
+      # the maintainer runs locally: Fedora is the only one of the three big
+      # distributions that packages the MinGW toolchain the way this build
+      # needs it.
+      - name: build and verify
+        run: ./scripts/build-package.sh --target win64
+
+      - name: checksums
+        run: |
+          cd dist
+          sha256sum *.zip >> SHA256SUMS.win64
+          cat SHA256SUMS.win64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: win64
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+            dist/SHA256SUMS.win64
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: [win64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: list
+        run: ls -l dist
+
+      - name: release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/*.zip
+            dist/*.zip.sha256
+            dist/SHA256SUMS.win64
+          fail_on_unmatched_files: false
+          draft: true
+          generate_release_notes: true

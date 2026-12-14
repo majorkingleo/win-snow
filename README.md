@@ -50,7 +50,17 @@ scripts/build-snow.sh          # -> build-win32/wsnow.exe
 scripts/build-settings.sh      # -> build-win32/wsnow-settings.exe + FOX DLLs
 scripts/test-engine-linux.sh   # native tests, no Windows needed
 scripts/release.sh             # -> dist/winsnow-<version>-win64{,.zip}
+scripts/build-package.sh --target win64   # the same in a Fedora container
 ```
+
+`scripts/build-package.sh` is what the release workflow runs: it builds in
+`packaging/container/fedora-win64.Dockerfile` (Fedora is the distribution that
+packages the MinGW toolchain the way this build needs it), with FOX compiled
+by `scripts/build-fox2-win32.sh` - no Wine, the icon table comes from a host
+reswrap. The resulting zip is checked for missing DLLs before it is packed.
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`: it builds the zip and
+attaches it, with its checksum, to a draft GitHub release.
 
 Requirements: `x86_64-w64-mingw32-g++`, `windres`, and the two submodules
 (`git submodule update --init --recursive`).
